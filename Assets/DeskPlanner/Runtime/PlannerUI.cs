@@ -11,10 +11,12 @@ namespace DeskPlanner
     public sealed class PlannerUI : MonoBehaviour
     {
         Planner app;
+        Canvas canvas;
         Font font;
         Sprite rounded;
         RectTransform root, bar, studio, leave, tools, views, scan, target, arActions, actions;
         RectTransform sheet, dialog, notice, bubble, shift, sizes, rotation, welcome, disclosure;
+        RectTransform tabs, status, material, divider, materialLine, toolLabel, collapse, reopen;
         Text title, spec, clearance, angle, finish, hint, tip, fps, toast, editingHint, deskHint;
         Button contours, place, save, arSave, help;
         readonly Button[] objects = new Button[5], inches = new Button[3],
@@ -27,8 +29,8 @@ namespace DeskPlanner
             muted = Hex("526E6A"), line = Hex("DAE5DF"), milk = Hex("FFFEFA"),
             bad = Hex("A93023"), white = Color.white;
         InputField field;
-        float hideAt, width, left, right;
-        bool showFps;
+        float hideAt, width, height, left, right, top, bottom;
+        bool showFps, folded;
         int lastFps = -1;
 
         public bool Modal { get { return sheet && sheet.gameObject.activeSelf; } }
@@ -60,7 +62,7 @@ namespace DeskPlanner
         void OnDestroy()
         {
             if (rounded) { Destroy(rounded.texture); Destroy(rounded); }
-            if (root) Destroy(root.gameObject);
+            if (canvas) Destroy(canvas.gameObject);
         }
 
         static void Set(RectTransform r, float x, float y, float w, float h)
@@ -172,12 +174,11 @@ namespace DeskPlanner
                 new GameObject("Desk input", typeof(EventSystem), typeof(InputSystemUIInputModule));
             var go = new GameObject("DeskPlanner UI",typeof(RectTransform),typeof(Canvas),
                                     typeof(CanvasScaler),typeof(GraphicRaycaster));
-            root = go.GetComponent<RectTransform>();
-            go.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-            var scale = go.GetComponent<CanvasScaler>();
-            scale.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scale.referenceResolution = new Vector2(1280,720);
-            scale.matchWidthOrHeight = 1;
+            root = Node(go.transform,"Screen",0,0,1280,720);
+            canvas = go.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            // Layout and pointer coordinates share one scale, even while rotating.
+            go.GetComponent<CanvasScaler>().enabled = false;
             BuildBar();
             bubble = Box(root,"Selection",0,0,180,40,ink,11);
             tip = Label(bubble,"",8,0,164,40,16,white,true,TextAnchor.MiddleCenter);
@@ -221,16 +222,19 @@ namespace DeskPlanner
         void BuildTools()
         {
             tools = Card(root,"Inspector",925,116,334,522);
-            Label(tools,"РАБОЧЕЕ МЕСТО",20,15,178,25,14,green,true);
-            Label(tools,"120 x 60 см",190,15,124,25,15,muted,false,TextAnchor.MiddleRight);
+            toolLabel=Label(tools,"РАБОЧЕЕ МЕСТО",20,15,178,25,14,green,true).rectTransform;
+            collapse=(RectTransform)Btn(tools,"Скрыть",208,5,106,42,ToggleTools,false,15).transform;
+            collapse.GetComponent<Image>().color=Hex("EDF4EF");
+            reopen=(RectTransform)Btn(root,"Настроить",0,0,158,56,ToggleTools,true,18).transform;
+            tabs=Node(tools,"Objects",20,52,294,46);
             for(int i=0;i<5;i++)
             {
                 int id=i;
-                objects[i]=Btn(tools,"",20+60*i,48,55,46,() => app.Select(id));
+                objects[i]=Btn(tabs,"",60*i,0,55,46,() => app.Select(id));
                 objects[i].name=labels[i];
                 Icon(objects[i].transform,i);
             }
-            Stroke(tools,20,105,294,1,line);
+            divider=Box(tools,"Divider",20,105,294,1,line,0);
             title=Label(tools,"",20,114,188,38,23,ink,true);
             spec=Label(tools,"",206,114,108,38,15,muted,false,TextAnchor.MiddleRight);
             sizes=Node(tools,"Sizes",20,159,294,46);
@@ -246,19 +250,20 @@ namespace DeskPlanner
                 var b=Btn(shift,(step>0?"+":"")+step+" см",100*i,0,94,46,() => app.Shift(step));
                 b.image.color=i==2?mint:Hex("EDF4EF");
             }
-            var status=Box(tools,"Clearance",20,216,294,49,mint);
+            status=Box(tools,"Clearance",20,216,294,49,mint);
             clearance=Label(status,"",12,0,270,49,16,green,true);
             Btn(rotation,"-5°",0,0,94,46,() => app.Turn(-5)).image.color=Hex("EDF4EF");
             angle=Label(rotation,"",98,0,98,46,16,muted,false,TextAnchor.MiddleCenter);
             Btn(rotation,"+5°",200,0,94,46,() => app.Turn(5)).image.color=Hex("EDF4EF");
-            Stroke(tools,20,391,294,1,line);
-            Label(tools,"Столешница",20,401,165,35,17,ink,true);
-            finish=Label(tools,"",185,401,129,35,16,muted,false,TextAnchor.MiddleRight);
+            materialLine=Box(tools,"Finish divider",20,391,294,1,line,0);
+            material=Node(tools,"Finish",20,401,294,97);
+            Label(material,"Столешница",0,0,165,35,17,ink,true);
+            finish=Label(material,"",165,0,129,35,16,muted,false,TextAnchor.MiddleRight);
             Color[] colors={Hex("DFAE77"),Hex("83553D"),Hex("CEDBD7")};
             for(int i=0;i<3;i++)
             {
                 int index=i;
-                var b=finishes[i]=Btn(tools,wood[i],20+i*100,450,94,48,() => app.SetFinish(index));
+                var b=finishes[i]=Btn(material,wood[i],i*100,49,94,48,() => app.SetFinish(index));
                 Set(b.GetComponentInChildren<Text>().rectTransform,24,0,66,48);
                 Box(b.transform,"Sample",9,16,16,16,colors[i],8);
             }
@@ -339,74 +344,165 @@ namespace DeskPlanner
             Visible(notice,true);
         }
 
-        void LateUpdate()
+        void ToggleTools()
         {
-            if (!root) return;
-            var targetTexture=app.AR.Current.targetTexture;
-            var bounds=targetTexture?new Rect(0,0,targetTexture.width,targetTexture.height):new Rect(0,0,Screen.width,Screen.height);
-            var safe=targetTexture?bounds:Screen.safeArea;
-            float k=720f/Mathf.Max(1,bounds.height);
-            width=bounds.width*k;
-            left=Mathf.Max(24,safe.xMin*k+8);
-            right=Mathf.Min(width-24,safe.xMax*k-8);
-            var ar=app.AR;
-            bool active=ar.Active, editing=ar.CanEdit;
-            float barWidth=active?494:right-left;
-            Set(bar,left,24,barWidth,64);
-            Set(actions,barWidth-702,0,480,64);
-            Set((RectTransform)fps.transform.parent,active?207:barWidth-631,10,83,44);
-            Set((RectTransform)help.transform,active?290:barWidth-546,10,44,44);
-            Visible(studio,!active); Visible(leave,active);
-            Visible(views,!active); Visible(tools,editing); Visible(arActions,active);
+            folded=!folded;
+            app.ClickSound();
+        }
+
+        // All controls stay in the display's safe area. The camera target, unlike
+        // the controls, must coincide with the centre of the actual raycast.
+        bool Measure(out float unitsPerPixel)
+        {
+            var output=app.AR.Current.targetTexture;
+            var bounds=output?new Rect(0,0,output.width,output.height):new Rect(0,0,Screen.width,Screen.height);
+            var safe=output?bounds:Screen.safeArea;
+            if(safe.width<1 || safe.height<1 || safe.xMax>bounds.width || safe.yMax>bounds.height) safe=bounds;
+            bool stacked=safe.width<safe.height*1.12f;
+            float scale=stacked?Mathf.Min(safe.width/668f,safe.height/882f):
+                                Mathf.Min(safe.width/1060f,safe.height/720f);
+            scale=Mathf.Max(.01f,scale);
+            if(!Mathf.Approximately(canvas.scaleFactor,scale))canvas.scaleFactor=scale;
+            unitsPerPixel=1f/scale;
+            width=bounds.width/scale;
+            height=bounds.height/scale;
+            float padding=stacked?16:22;
+            left=safe.xMin/scale+padding;
+            right=safe.xMax/scale-padding;
+            top=(bounds.height-safe.yMax)/scale+padding;
+            bottom=(bounds.height-safe.yMin)/scale-padding;
+            return stacked;
+        }
+
+        void LayoutHeader(bool active,bool stacked)
+        {
+            float w=active && !stacked?494:right-left;
+            bool twoRows=stacked && !active;
+            Set(bar,left,top,w,twoRows?122:64);
+            // The action row is a child of the studio label at x=210.
+            Set(actions,twoRows?(w-480)*.5f-210:w-702,twoRows?58:0,480,64);
+            float helpX=w-(active?204:twoRows?55:546);
+            Set((RectTransform)fps.transform.parent,helpX-83,10,83,44);
+            Set((RectTransform)help.transform,helpX,10,44,44);
+            Set(leave,w-154,0,144,64);
+            Visible(studio,!active);
+            Visible(leave,active);
+        }
+
+        void LayoutTools(bool active,bool stacked)
+        {
+            // Fixed docking, independent of the desk pose, camera and selection.
+            float w=stacked?636:334, h=stacked?298:active?572:522;
+            float x=stacked?(left+right-w)*.5f:right-w;
+            float y=stacked?bottom-h:active?(top+bottom-h)*.5f:top+94;
+            Set(tools,x,y,w,h);
+            Set(reopen,right-158,bottom-56,158,56);
+            Visible(arActions,active);
+            Visible(divider,!stacked);
+            Visible(materialLine,!stacked);
+            Set(toolLabel,stacked?326:20,stacked?24:15,178,25);
+            Set(collapse,stacked?514:208,stacked?14:6,106,42);
+            Set(tabs,stacked?16:20,stacked?14:52,294,46);
+            float col=stacked?16:20, other=stacked?326:20;
+            float row=stacked?(active?70:82):114;
+            Set(title.rectTransform,col,row,188,38);
+            Set(spec.rectTransform,col+186,row,108,38);
+            Set(sizes,col,row+45,294,46);
+            Set(editingHint.rectTransform,col,row+41,294,54);
+            Set(status,col,stacked?(active?174:216):216,294,49);
+            Set(shift,other,stacked?70:275,294,46);
+            Set(deskHint.rectTransform,other,stacked?70:275,294,46);
+            Set(rotation,other,stacked?126:331,294,46);
+            Set(material,other,stacked?185:401,294,97);
+            Set(arActions,stacked?10:14,stacked?235:512,306,46);
+            if(!active)
+            {
+                float viewsY=stacked && !folded?y-70:bottom-60;
+                Set(views,stacked && !folded?(left+right-408)*.5f:left,viewsY,408,60);
+                float edge=stacked || folded?right:x-12;
+                float start=top+bar.sizeDelta.y+8;
+                var viewport=Rect.MinMaxRect(left/width,1f-(viewsY-8)/height,edge/width,1f-start/height);
+                app.FitStudio(viewport);
+            }
+        }
+
+        void LayoutScan(ArPlacement ar)
+        {
             bool connecting=ar.Connecting;
-            bool showDisclosure=connecting || ar.State==ArPlacement.Phase.Scanning || ar.State==ArPlacement.Phase.Ready;
+            bool info=connecting || ar.State==ArPlacement.Phase.Scanning || ar.State==ArPlacement.Phase.Ready;
+            float mid=(left+right)*.5f;
+            float factor=Mathf.Min(1,(right-left)/720);
+            float h=info?126:70;
+            float y=bottom-h*factor;
+            scan.localScale=Vector3.one*factor;
+            Set(scan,mid-360*factor,y,720,h);
+            Set(welcome,mid-284,(top+64+y-206)*.5f,568,206);
             Visible(welcome,connecting);
-            Set(welcome,width/2-284,215,568,206);
-            Visible(disclosure,showDisclosure);
+            Visible(disclosure,info);
             Visible(place,!connecting);
             Set(hint.rectTransform,17,0,connecting?686:510,70);
             hint.alignment=connecting?TextAnchor.MiddleCenter:TextAnchor.MiddleLeft;
-            Visible(scan,!editing);
-            Visible(target,!editing && ar.State!=ArPlacement.Phase.Starting && ar.State!=ArPlacement.Phase.Paused);
-            Set(views,left,636,408,60);
-            Set(target,width/2-6,354,12,12);
-            float scanHeight=showDisclosure?126:70;
-            Set(scan,width/2-360,684-scanHeight,720,scanHeight);
+            Set(target,width/2-6,height/2-6,12,12);
             place.interactable=ar.State==ArPlacement.Phase.Ready;
             hint.text=ar.Hint;
+        }
+
+        void LateUpdate()
+        {
+            if (!root) return;
+            bool stacked=Measure(out float k);
+            var ar=app.AR;
+            bool active=ar.Active, editing=ar.CanEdit;
+            LayoutHeader(active,stacked);
+            bool turning=active && editing && app.TurningDesk;
+            Visible(bar,!active || !editing || (!turning && !folded));
+            Visible(views,!active);
+            Visible(tools,editing && !folded && !turning);
+            Visible(reopen,editing && folded && !turning);
+            Visible(scan,!editing);
+            Visible(target,!editing && ar.State!=ArPlacement.Phase.Starting && ar.State!=ArPlacement.Phase.Paused);
+            if(!editing)LayoutScan(ar);
+            else
+            {
+                Visible(welcome,false);
+                LayoutTools(active,stacked);
+            }
+            float offsetX=0,offsetY=0;
+#if UNITY_EDITOR
+            // Off-screen recordings render the UI with the studio camera.
+            // Compensate for its off-centre frustum; Android uses an overlay.
+            if(canvas.renderMode==RenderMode.ScreenSpaceCamera && canvas.worldCamera==ar.studioCamera)
+            {
+                var matrix=ar.studioCamera.projectionMatrix;
+                offsetX=matrix.m02*width*.5f;
+                offsetY=-matrix.m12*height*.5f;
+            }
+#endif
+            Set(root,offsetX,offsetY,width,height);
             int count=showFps?app.Fps:0;
             if(lastFps!=count) { fps.text=showFps?count+" FPS":"FPS"; lastFps=count; }
-            Set(sheet,0,0,width,720);
-            if(dialog) Set(dialog,(width-dialog.sizeDelta.x)/2,(720-dialog.sizeDelta.y)/2,
+            Set(sheet,0,0,width,height);
+            if(dialog) Set(dialog,(left+right-dialog.sizeDelta.x)/2,(top+bottom-dialog.sizeDelta.y)/2,
                            dialog.sizeDelta.x,dialog.sizeDelta.y);
             if(Time.unscaledTime>hideAt) Visible(notice,false);
-            Set(notice,width/2-275,Modal?640:editing?560:490,550,51);
-            Visible(bubble,editing);
-            if (!editing) return;
-            Camera camera=ar.Current;
-            float tx=right-334, ty=121;
-            if(active)
-            {
-                Vector3 edge=camera.WorldToScreenPoint(app.Table.TransformPoint(.60f,0,0));
-                if(edge.z>0)
-                {
-                    tx=Mathf.Clamp(edge.x*k+20,left,right-334);
-                    ty=Mathf.Clamp(720-edge.y*k-285,tx<left+500?98:12,134);
-                }
-            }
-            Set(tools,tx,ty,334,active?572:522);
+            float noticeX=(left+right-550)*.5f;
+            if(!Modal && editing && !folded && !stacked)noticeX=(left+right-346-550)*.5f;
+            Set(notice,noticeX,Modal?bottom-53:top+bar.sizeDelta.y+12,550,51);
+            // The AR inspector already describes the selection. Keep the world
+            // unobstructed, including after the inspector has been folded.
+            if(active || folded || stacked || Modal || notice.gameObject.activeSelf)
+            { Visible(bubble,false); return; }
             int id=app.Selected;
             float lift=id==0?.105f+(app.Data.size==24?.55f:app.Data.size==27?.62f:.73f)*.5625f:
                        id==1?.45f:id==4?.02f:.045f;
             Transform item=id==4?app.Table:app.Items[id];
-            Vector3 pt=camera.WorldToScreenPoint(item.TransformPoint(0,lift,0));
-            if(pt.z<=0 || pt.x<0 || pt.x>bounds.width || pt.y<0 || pt.y>bounds.height)
-            { Visible(bubble,false); return; }
+            Vector3 pt=ar.Current.WorldToScreenPoint(item.TransformPoint(0,lift,0));
+            bool inFrame=pt.z>0 && pt.x*k>left && pt.x*k<right-334 && pt.y*k>0 && pt.y*k<height;
+            Visible(bubble,inFrame);
+            if(!inFrame)return;
             float w=Mathf.Clamp(tip.preferredWidth+28,150,410);
-            float x=Mathf.Clamp(pt.x*k-w*.5f,left,right-w);
-            float y=Mathf.Clamp(720-pt.y*k-54,96,580);
-            if (x+w>tx-8 && x<tx+342)
-                x=tx-left>w+8?tx-w-8:tx+342;
+            float x=Mathf.Clamp(pt.x*k-w*.5f,left,right-346-w);
+            float y=Mathf.Clamp(height-pt.y*k-54,top+74,bottom-110);
             Set(bubble,x,y,w,42);
             Set(tip.rectTransform,10,0,w-20,42);
         }
@@ -424,7 +520,7 @@ namespace DeskPlanner
             app.ClickSound();
             if(Modal) CloseModal();
             Visible(sheet,true);
-            dialog=Card(sheet,"Dialog",width/2-270,(720-h)/2,540,h);
+            dialog=Card(sheet,"Dialog",(left+right-540)/2,(top+bottom-h)/2,540,h);
             Label(dialog,"DESKPLANNER",30,22,280,25,14,green,true);
             Label(dialog,text,30,51,472,47,28,ink,true);
             Btn(dialog,"X",474,13,48,43,CloseModal,false,18).image.color=Hex("EFF4F0");
@@ -450,7 +546,7 @@ namespace DeskPlanner
                 Open("Примерка в комнате",498);
                 Body("1. Наведите камеру на свободный участок пола. Медленно перемещайте телефон и следите за препятствиями.",104,63);
                 Body("2. Проверьте зелёный контур 120 × 60 см. Нажмите «Поставить стол». Для смены места нажмите «Перенести».",172,64);
-                Body("3. Измените размер монитора и сохраните план. Для работы без камеры нажмите «3D-студия».",240,58);
+                Body("3. Нажмите «Скрыть» для обзора и «Настроить» для правки. Режим без камеры доступен в «3D-студии».",240,58);
                 Privacy(305);
                 Btn(dialog,"Продолжить",30,429,480,51,CloseModal,true,18);
                 return;

@@ -173,8 +173,14 @@ namespace DeskPlanner.Editor
             Keep(Shader.Find("UI/DefaultETC1"));
             Keep(graphics);
             settings.ApplyModifiedPropertiesWithoutUndo();
-            PlayerSettings.bundleVersion="2.1.1";
-            PlayerSettings.Android.bundleVersionCode=4;
+            PlayerSettings.bundleVersion="2.1.2";
+            PlayerSettings.Android.bundleVersionCode=5;
+            PlayerSettings.allowedAutorotateToPortrait=true;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown=true;
+            PlayerSettings.allowedAutorotateToLandscapeLeft=true;
+            PlayerSettings.allowedAutorotateToLandscapeRight=true;
+            PlayerSettings.Android.autoRotationBehavior=AndroidAutoRotationBehavior.Sensor;
+            PlayerSettings.defaultInterfaceOrientation=UIOrientation.AutoRotation;
             AssetDatabase.SaveAssets();
             Debug.Log($"DeskPlanner: Android UI ready. Canvas={graphics.name}, included={includes.arraySize}");
         }
@@ -199,7 +205,6 @@ namespace DeskPlanner.Editor
             PlayerSettings.Android.targetSdkVersion=AndroidSdkVersions.AndroidApiLevelAuto;
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android,false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android,new[]{GraphicsDeviceType.OpenGLES3});
-            PlayerSettings.defaultInterfaceOrientation=UIOrientation.LandscapeLeft;
             EditorUserBuildSettings.buildAppBundle=false;
 
             EditorBuildSettings.scenes=new[]{new EditorBuildSettingsScene(ScenePath,true)};

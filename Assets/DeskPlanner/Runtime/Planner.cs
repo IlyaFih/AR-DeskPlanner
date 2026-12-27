@@ -21,6 +21,7 @@ namespace DeskPlanner
         public int Selected { get; private set; }
         public int View { get; private set; }
         public bool Contours { get; private set; }
+        public bool TurningDesk { get; private set; }
         public int Fps { get; private set; }
         public List<string> Names => book.plans.ConvertAll(entry=>entry.name);
         [Serializable] sealed class Entry { public string name; public Layout plan; }
@@ -30,18 +31,24 @@ namespace DeskPlanner
         readonly Color good=new Color(.01f,.75f,.59f), bad=new Color(1,.19f,.09f);
         readonly LineRenderer[] outlines=new LineRenderer[5];
         readonly List<RaycastResult> uiHits=new List<RaycastResult>();
+        readonly List<MeshRenderer> studioParts=new List<MeshRenderer>(16);
         MaterialPropertyBlock block;
         Material outlineMat;
         AudioSource speaker;
         AudioClip tap, correct, warning;
         float azimuth=-13f, elevation=23f, radius=2.41f;
+        Rect studioViewport;
+        float studioAspect, baseVerticalSpan, zoom=1f;
+        bool studioDirty=true;
+        Vector2Int screenSize;
+        ScreenOrientation orientation;
         int fpsCount, lastSize, lastFinish=-1;
         float fpsTime;
         int drag=-2;
         Vector2 startPointer;
         Vector3 startHit;
         Layout snapshot;
-        float savedYaw,savedPitch,twistOrigin;
+        float savedYaw,savedPitch,twistOrigin,twistStart;
         bool twisting, ignoreUntilRelease;
         ArPlacement.Phase lastMode;
 
@@ -52,6 +59,9 @@ namespace DeskPlanner
         {
             Screen.sleepTimeout=SleepTimeout.NeverSleep;
             Application.targetFrameRate=60;
+            screenSize=new Vector2Int(Screen.width,Screen.height);
+            orientation=Screen.orientation;
+            baseVerticalSpan=2f*Mathf.Tan(AR.studioCamera.fieldOfView*Mathf.Deg2Rad*.5f);
             block=new MaterialPropertyBlock();
             speaker=gameObject.AddComponent<AudioSource>();
             speaker.playOnAwake=false;
@@ -165,7 +175,7 @@ namespace DeskPlanner
         public void SetFinish(int index){Data.finish=Mathf.Clamp(index,0,2);ClickSound();Apply();}
         public void SetView(int index)
         {
-            View=index;radius=2.41f;
+            View=index;radius=2.41f;zoom=1f;
             azimuth=index==1?-50f:index==2?0:-13f;
             elevation=index==2?76f:index==1?26f:23f;
             if(index==2)radius=1.99f;
@@ -179,10 +189,52 @@ namespace DeskPlanner
         void Aim()
         {
             var camera=AR.studioCamera;
-            // Keep the 3D centre left of the studio tool palette.
             var rot=Quaternion.Euler(elevation,-azimuth,0);
-            var centre=new Vector3(0,-.085f,0)+rot*Vector3.right*.307f;
+            var centre=new Vector3(0,-.085f,0);
             camera.transform.SetPositionAndRotation(centre-rot*Vector3.forward*radius,rot);
+            studioDirty=true;
+        }
+
+        // viewport is the unobstructed area in bottom-left normalized screen coordinates.
+        // Shift the studio frustum instead of moving the camera through a wall on tall displays.
+        public void FitStudio(Rect viewport)
+        {
+            if(AR.Active || viewport.width<=0 || viewport.height<=0)return;
+            var camera=AR.studioCamera;
+            float aspect=camera.aspect;
+            if(aspect<=0)return;
+            if(viewport==studioViewport && Mathf.Approximately(aspect,studioAspect))
+            {
+                // Keep the ray-to-table mapping steady while an item follows a finger.
+                if(!studioDirty || (drag>=0 && drag<4) || (twisting && Selected!=4))return;
+            }
+            Table.GetComponentsInChildren(false,studioParts);
+            if(studioParts.Count==0)return;
+            Vector2 min=Vector2.positiveInfinity,max=Vector2.negativeInfinity;
+            var view=camera.transform.worldToLocalMatrix;
+            foreach(var part in studioParts)
+            {
+                var toCamera=view*part.localToWorldMatrix;
+                var bounds=part.localBounds;
+                var a=bounds.min;var b=bounds.max;
+                for(int i=0;i<8;i++)
+                {
+                    var p=toCamera.MultiplyPoint3x4(new Vector3((i&1)==0?a.x:b.x,
+                        (i&2)==0?a.y:b.y,(i&4)==0?a.z:b.z));
+                    if(p.z<=camera.nearClipPlane)return;
+                    var slope=new Vector2(p.x/p.z,p.y/p.z);
+                    min=Vector2.Min(min,slope);max=Vector2.Max(max,slope);
+                }
+            }
+            var span=max-min;
+            float fit=Mathf.Max(span.x/(aspect*viewport.width),span.y/viewport.height);
+            float height=Mathf.Max(baseVerticalSpan,fit*1.05f)*zoom;
+            float near=camera.nearClipPlane;
+            var extent=new Vector2(height*aspect,height)*near;
+            var origin=(min+max)*(.5f*near)-Vector2.Scale(viewport.center,extent);
+            camera.projectionMatrix=Matrix4x4.Frustum(origin.x,origin.x+extent.x,
+                origin.y,origin.y+extent.y,near,camera.farClipPlane);
+            studioViewport=viewport;studioAspect=aspect;studioDirty=false;
         }
         void FinishEdit(Layout before)
         {
@@ -192,6 +244,7 @@ namespace DeskPlanner
         }
         void Apply(bool refresh=true)
         {
+            studioDirty=true;
             Validation=Data.Check();
             if(lastSize!=Data.size)
             {
@@ -270,7 +323,11 @@ namespace DeskPlanner
             {
                 Orbit(savedYaw-diff.x*185f/Screen.height,savedPitch-diff.y*145f/Screen.height);UI.Refresh();return;
             }
-            if(drag==4)Data.yaw=snapshot.yaw+diff.x*120f/Screen.height;
+            if(drag==4)
+            {
+                Data.yaw=snapshot.yaw+diff.x*120f/Screen.height;
+                TurningDesk|=Mathf.Abs(Data.yaw-snapshot.yaw)>1f;
+            }
             else if(DeskPoint(screen,out var p))
             {
                 Data.items[drag].x=Mathf.Round((snapshot.items[drag].x+p.x-startHit.x)*200f)/200f;
@@ -284,28 +341,47 @@ namespace DeskPlanner
             {
                 if(cancel){Data=snapshot;Apply();}else FinishEdit(snapshot);
             }
-            drag=-2;snapshot=null;twisting=false;
+            drag=-2;snapshot=null;twisting=false;TurningDesk=false;
         }
         void Update()
         {
             fpsCount++;fpsTime+=Time.unscaledDeltaTime;
             if(fpsTime>=1f){Fps=Mathf.RoundToInt(fpsCount/fpsTime);fpsCount=0;fpsTime=0;}
-            if(lastMode!=AR.State){lastMode=AR.State;PointerUp(true);UI.Refresh();}
+            var size=new Vector2Int(Screen.width,Screen.height);
+            var currentOrientation=Screen.orientation;
+            if(screenSize!=size || orientation!=currentOrientation)
+            {
+                screenSize=size;orientation=currentOrientation;
+                PointerUp(true);
+                ignoreUntilRelease=FingerTouch.activeTouches.Count>0;
+                zoom=1f;studioDirty=true;
+                return;
+            }
+            if(lastMode!=AR.State){lastMode=AR.State;studioDirty=true;PointerUp(true);UI.Refresh();}
             if(!AR.CanEdit||UI.Modal){PointerUp(true);return;}
             var touches=FingerTouch.activeTouches;
             if(touches.Count>=2)
             {
+                if(touches[0].phase==Phase.Canceled || touches[1].phase==Phase.Canceled)
+                {PointerUp(true);ignoreUntilRelease=true;return;}
                 var a=touches[0].screenPosition;var b=touches[1].screenPosition;
                 if(ignoreUntilRelease)return;
                 float angle=Mathf.Atan2(b.y-a.y,b.x-a.x)*Mathf.Rad2Deg;
                 if(!twisting)
                 {
                     if(OverUI(a)||OverUI(b)){PointerUp(true);ignoreUntilRelease=true;return;}
-                    snapshot=Data.Copy();twistOrigin=angle;twisting=true;ClickSound();
+                    // A second finger can join a drag. Retain the original layout for cancellation.
+                    snapshot??=Data.Copy();
+                    twistStart=Selected==4?Data.yaw:Data.items[Selected].angle;
+                    twistOrigin=angle;twisting=true;ClickSound();
                 }
                 float delta=-Mathf.DeltaAngle(twistOrigin,angle);
-                if(Selected==4)Data.yaw=snapshot.yaw+delta;
-                else Data.items[Selected].angle=snapshot.items[Selected].angle+delta;
+                if(Selected==4)
+                {
+                    Data.yaw=twistStart+delta;
+                    TurningDesk|=Mathf.Abs(delta)>1f;
+                }
+                else Data.items[Selected].angle=twistStart+delta;
                 Apply();return;
             }
             if(twisting){PointerUp();ignoreUntilRelease=true;}
@@ -327,8 +403,8 @@ namespace DeskPlanner
             if(mouse.leftButton.wasReleasedThisFrame)PointerUp();
             if(!AR.Active&&Mathf.Abs(mouse.scroll.y.ReadValue())>.01f&&!OverUI(pos))
             {
-                radius=Mathf.Clamp(radius-Mathf.Sign(mouse.scroll.y.ReadValue())*.11f,1.66f,2.77f);
-                Aim();
+                zoom=Mathf.Clamp(zoom-Mathf.Sign(mouse.scroll.y.ReadValue())*.05f,.7f,1.35f);
+                studioDirty=true;
             }
         }
     }
