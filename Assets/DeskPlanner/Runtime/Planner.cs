@@ -29,7 +29,9 @@ namespace DeskPlanner
         Library book = new Library();
         const string SaveKey="DeskPlanner.v2.plans";
         readonly Color good=new Color(.01f,.75f,.59f), bad=new Color(1,.19f,.09f);
-        readonly LineRenderer[] outlines=new LineRenderer[5];
+        readonly LineRenderer[] outlines=new LineRenderer[5+Layout.MaxExtras];
+        readonly Transform[] extras=new Transform[Layout.MaxExtras];
+        Transform armRoot;
         readonly List<RaycastResult> uiHits=new List<RaycastResult>();
         readonly List<MeshRenderer> studioParts=new List<MeshRenderer>(16);
         MaterialPropertyBlock block;
@@ -52,8 +54,62 @@ namespace DeskPlanner
         bool twisting, ignoreUntilRelease;
         ArPlacement.Phase lastMode;
 
+        // One entry per accepted edit, regardless of the number of frames in a drag.
+        // A position in metres is meaningful only relative to the current anchor.
+        sealed class Edit
+        {
+            public string json;
+            public int selected;
+            public Vector2 offset;
+        }
+        const int HistoryLimit=50;
+        readonly List<Edit> history=new List<Edit>(HistoryLimit+1);
+        int cursor=-1;
+        public bool CanUndo=>cursor>0;
+        public bool CanRedo=>cursor>=0 && cursor<history.Count-1;
+        Vector2 deskOffset, startOffset;
+        Transform placementRoot;
+
+        void BeginHistory()
+        {
+            placementRoot=Table.parent;
+            deskOffset=Vector2.zero;
+            history.Clear();
+            cursor=-1;
+            Record();
+        }
+        void Record()
+        {
+            string json=JsonUtility.ToJson(Data);
+            if(cursor>=0 && history[cursor].json==json && history[cursor].offset==deskOffset)return;
+            if(CanRedo)history.RemoveRange(cursor+1,history.Count-cursor-1);
+            if(history.Count>HistoryLimit)history.RemoveAt(0);
+            history.Add(new Edit{json=json,selected=Selected,offset=deskOffset});
+            cursor=history.Count-1;
+        }
+        void CommitEdit(){ Record();Apply(); }
+        public void Undo(){ if(CanUndo)Restore(cursor-1); }
+        public void Redo(){ if(CanRedo)Restore(cursor+1); }
+        void Restore(int index)
+        {
+            if(!AR.CanEdit || UI.Modal || placementRoot!=Table.parent)return;
+            // An interrupted gesture can lose the release event when the window loses focus.
+            if(snapshot!=null)PointerUp(true);
+            var edit=history[index];
+            cursor=index;
+            Data=JsonUtility.FromJson<Layout>(edit.json);
+            deskOffset=edit.offset;
+            Selected=edit.selected;
+            UI.ClearNotice();
+            Apply();ClickSound();
+        }
+
         void OnEnable() { EnhancedTouchSupport.Enable(); }
         void OnDisable() { EnhancedTouchSupport.Disable(); }
+        void OnApplicationFocus(bool focused)
+        {
+            if(!focused && snapshot!=null)PointerUp(true);
+        }
 
         void Start()
         {
@@ -75,9 +131,10 @@ namespace DeskPlanner
             Furniture.Build(Desk,Items,AR.room.transform,Data.size,Data.finish);
             lastSize=Data.size;
             outlineMat=new Material(Resources.Load<Shader>("Markers"));
-            for(int i=0;i<5;i++)
+            for(int i=0;i<outlines.Length;i++)
             {
                 var outline=new GameObject("Footprint "+i).AddComponent<LineRenderer>();
+                outline.enabled=false;
                 outline.transform.SetParent(Table,false);
                 outline.sharedMaterial=outlineMat;
                 outline.positionCount=4;
@@ -87,6 +144,7 @@ namespace DeskPlanner
                 outlines[i]=outline;
             }
             ReadLibrary();
+            BeginHistory();
             Aim();
             Apply(false);
             UI.Init(this);
@@ -150,29 +208,174 @@ namespace DeskPlanner
         {
             Entry entry=book.plans.Find(e=>e.name==name);
             if(entry==null||!entry.plan.IsValid()){Feedback(false);UI.Toast("План недоступен");return;}
-            Data=entry.plan.Copy();Selected=0;Apply();
-            Feedback(true);UI.Toast("Открыт план «"+name+"»");
+            Data=entry.plan.Copy();Selected=0;CommitEdit();
+            Feedback(true);
+            if(Items[1].gameObject.activeSelf)UI.Toast("Открыт план «"+name+"»");
         }
-        public void ResetPlan(){ Data=new Layout();Selected=0;Contours=false;SetView(0);Apply(); }
+        public void ResetPlan(){ Data=new Layout();deskOffset=Vector2.zero;Selected=0;Contours=false;SetView(0);CommitEdit(); }
         public void SetSize(int inches)
         {
             if(inches!=24&&inches!=27&&inches!=32)return;
             var old=Data.Copy();Data.size=inches;Selected=0;FinishEdit(old);
         }
-        public void Select(int id){ Selected=Mathf.Clamp(id,0,4);ClickSound();Apply(); }
-        public void Shift(int cm)
+        public Transform ItemTransform(int id)
         {
-            if(Selected==4)return;
-            var old=Data.Copy();Data.items[Selected].x+=cm*.01f;FinishEdit(old);
+            if(id<0 || id>=5+Data.ExtraCount)return null;
+            return id<4?Items[id]:id==4?Table:extras[id-5];
+        }
+        public void Select(int id)
+        {
+            if(id<0 || id>=5+Data.ExtraCount)return;
+            if(Selected!=id)UI.ClearNotice();
+            Selected=id;
+            if(cursor>=0)history[cursor].selected=id;
+            ClickSound();Apply();
+        }
+        public bool AddExtra(string name,int w,int d,int h)
+        {
+            var next=Data.Copy();
+            int id=next.AddExtra(name,w,d,h);
+            if(id<0)
+            {
+                string message=Data.ExtraCount>=Layout.MaxExtras?"Можно добавить не более шести предметов.":
+                    string.IsNullOrWhiteSpace(name) || name.Trim().Length>20?"Введите название от 1 до 20 символов.":
+                    w>Data.Mm(4,0) || d>Data.Mm(4,1)?"Предмет больше столешницы. Уменьшите размеры.":
+                    "Проверьте название и размеры предмета.";
+                UI.Toast(message);Feedback(false);return false;
+            }
+            Data=next;Selected=id;CommitEdit();Feedback(Validation.ok);return true;
+        }
+        public void RemoveSelectedExtra()
+        {
+            if(Selected<5)return;
+            Data.RemoveExtra(Selected);
+            Selected=Data.ExtraCount==0?0:Mathf.Min(Selected,4+Data.ExtraCount);
+            CommitEdit();ClickSound();
+        }
+        public bool SetMonitorArm(bool arm)
+        {
+            var next=Data.Copy();
+            next.monitorArm=arm;
+            InsetItem(next,0,float.PositiveInfinity);
+            var result=next.Check(0);
+            if(result.outside){UI.Toast(result.message);Feedback(false);return false;}
+            Data=next;Selected=0;CommitEdit();Feedback(Validation.ok);return true;
+        }
+        public void Shift(int cm) => Nudge(cm,0);
+        public void Nudge(int dx,int dz)
+        {
+            if(Selected==4)
+            {
+                var delta=Table.localRotation*new Vector3(dx*.01f,0,dz*.01f);
+                if(!MoveDesk(deskOffset+new Vector2(delta.x,delta.z)))
+                {
+                    UI.Toast(AR.Active?"Для большого сдвига нажмите «Перенести».":"Достигнута граница студии.");
+                    Feedback(false);return;
+                }
+                CommitEdit();ClickSound();return;
+            }
+            var old=Data.Copy();
+            var p=Data.Pose(Selected);
+            if(!MoveItem(Selected,p.x+dx*.01f,p.z+dz*.01f))
+            {UI.Toast(AR.Active?"ПК выходит за дальность камеры.":"ПК за пределами студии. Выберите «Разместить ПК».");Feedback(false);return;}
+            FinishEdit(old);
+        }
+
+        // Use the rotated support, not the overhanging monitor panel, to find the nearest valid centre.
+        static void InsetItem(Layout plan,int i,float limit)
+        {
+            if(i==4 || (i==1 && plan.pcOnFloor))return;
+            var p=plan.Pose(i);
+            float newX,newZ;
+            if(i==0 && plan.monitorArm)
+            {
+                float half=plan.Mm(4,0)*.0005f-.04f;
+                newX=Mathf.Clamp(p.x,-half,half);
+                newZ=Mathf.Clamp(p.z,Mathf.Max(-plan.Mm(4,1)*.0005f,plan.ArmZ-.60f),plan.ArmZ-.06f);
+            }
+            else
+            {
+                float a=i==3?0:p.angle*Mathf.Deg2Rad;
+                float c=Mathf.Abs(Mathf.Cos(a)),s=Mathf.Abs(Mathf.Sin(a));
+                float w=i==3?200:i==0?240:plan.Mm(i,0);
+                float d=i==3?200:plan.Mm(i,1);
+                float x=(plan.Mm(4,0)-w*c-d*s)*.0005f,z=(plan.Mm(4,1)-d*c-w*s)*.0005f;
+                if(x<0 || z<0)return;
+                newX=Mathf.Clamp(p.x,-x,x);newZ=Mathf.Clamp(p.z,-z,z);
+            }
+            if(new Vector2(newX-p.x,newZ-p.z).sqrMagnitude>limit*limit)return;
+            p.x=newX;p.z=newZ;
+        }
+        public bool ResizeSelected(int w,int d,int h)
+        {
+            int id=Selected;
+            var next=Data.Copy();
+            if(!next.SetDimensions(id,w,d,h))
+            {
+                string message="Для монитора выберите диагональ.";
+                for(int axis=0;id>0 && axis<3;axis++)
+                {
+                    if(axis==2 && id>=2 && id<=4 && h==0)continue;
+                    int value=axis==0?w:axis==1?d:h;
+                    int min=Layout.MinMm(id,axis),max=Layout.MaxMm(id,axis);
+                    if(value>=min && value<=max)continue;
+                    string label=axis==0?"Ширина":axis==1?"Глубина":"Высота";
+                    message=label+" от "+min+" до "+max+" мм";break;
+                }
+                UI.Toast(message);Feedback(false);return false;
+            }
+            var result=next.Check(id);
+            bool adjusted=id==4 && result.outside;
+            if(adjusted)
+            {
+                for(int i=0;i<5+next.ExtraCount;i++)InsetItem(next,i,.08f);
+                result=next.Check(id);
+            }
+            if(result.outside)
+            {
+                UI.Toast(result.message+". Сдвиньте предмет или измените размер.");
+                Feedback(false);return false;
+            }
+            Data=next;CommitEdit();Feedback(Validation.ok);
+            if(adjusted)UI.Toast("Предметы у края сдвинуты внутрь столешницы.");
+            return true;
+        }
+        public void PlacePC(int mode)
+        {
+            if(mode<0 || mode>4)return;
+            var old=Data.Copy();
+            Selected=1;
+            var pc=Data.items[1];
+            Data.pcOnFloor=mode!=0;
+            pc.angle=0;pc.z=0;
+            float halfDesk=Data.Mm(4,0)*.0005f,halfPC=Data.Mm(1,0)*.0005f;
+            if(!Data.pcOnFloor)
+            {
+                // A deep case on a shallow desk can be set down sideways.
+                if(Data.Mm(1,1)>Data.Mm(4,1)){pc.angle=90;halfPC=Data.Mm(1,1)*.0005f;}
+                float edge=halfDesk-halfPC;
+                foreach(float x in new[]{edge-.03f,-edge+.03f,edge,-edge})
+                {
+                    pc.x=x;
+                    if((Data.Check(1).mask & 2)==0)break;
+                }
+            }
+            else
+            {
+                // Inner edge of the feet is 460 mm from centre on the 1200 mm model.
+                float x=mode<=2?.46f*Data.Mm(4,0)/1200f-halfPC-.04f:halfDesk+halfPC+.05f;
+                pc.x=mode==1 || mode==3?-x:x;
+            }
+            FinishEdit(old);
         }
         public void Turn(float deg)
         {
             var old=Data.Copy();
             if(Selected==4)Data.yaw=Mathf.DeltaAngle(0,Data.yaw+deg);
-            else Data.items[Selected].angle=Mathf.DeltaAngle(0,Data.items[Selected].angle+deg);
+            else Data.Pose(Selected).angle=Mathf.DeltaAngle(0,Data.Pose(Selected).angle+deg);
             FinishEdit(old);
         }
-        public void SetFinish(int index){Data.finish=Mathf.Clamp(index,0,2);ClickSound();Apply();}
+        public void SetFinish(int index){Selected=4;Data.finish=Mathf.Clamp(index,0,2);ClickSound();CommitEdit();}
         public void SetView(int index)
         {
             View=index;radius=2.41f;zoom=1f;
@@ -206,7 +409,7 @@ namespace DeskPlanner
             if(viewport==studioViewport && Mathf.Approximately(aspect,studioAspect))
             {
                 // Keep the ray-to-table mapping steady while an item follows a finger.
-                if(!studioDirty || (drag>=0 && drag<4) || (twisting && Selected!=4))return;
+                if(!studioDirty || drag>=0 || twisting)return;
             }
             Table.GetComponentsInChildren(false,studioParts);
             if(studioParts.Count==0)return;
@@ -238,45 +441,115 @@ namespace DeskPlanner
         }
         void FinishEdit(Layout before)
         {
-            var r=Data.Check();
+            var r=Data.Check(Selected);
             if(r.outside){UI.Toast(r.message+". Возврат на место");Data=before;}
-            Apply();Feedback(r.ok);
+            CommitEdit();Feedback(r.ok);
+        }
+
+        Transform NewPart(string name)
+        {
+            var part=new GameObject(name){layer=8}.transform;
+            part.SetParent(Table,false);
+            return part;
+        }
+        void RemovePart(ref Transform part)
+        {
+            part.gameObject.SetActive(false);
+            Furniture.Clear(part);
+            Destroy(part.gameObject);
+            part=null;
+        }
+        void SyncModels()
+        {
+            if(lastSize!=Data.size || (armRoot!=null)!=Data.monitorArm)
+            {
+                Furniture.Clear(Items[0]);Furniture.Monitor(Items[0],Data.size,Data.monitorArm);
+                if(Data.monitorArm)
+                {
+                    if(!armRoot)armRoot=NewPart("Monitor arm");
+                    Furniture.BuildArm(armRoot,Data.size);
+                }
+                else if(armRoot)RemovePart(ref armRoot);
+                lastSize=Data.size;
+            }
+            if(armRoot)
+            {
+                var monitor=Data.items[0];
+                armRoot.localPosition=new Vector3(monitor.x,0,0);
+                Furniture.PositionArm(armRoot,Data.ArmZ,monitor.z);
+            }
+            for(int j=0;j<extras.Length;j++)
+            {
+                if(j>=Data.ExtraCount)
+                {
+                    if(extras[j])RemovePart(ref extras[j]);
+                    outlines[5+j].enabled=false;
+                    continue;
+                }
+                if(!extras[j])
+                {
+                    var root=extras[j]=NewPart("Custom item "+(j+1));
+                    var box=root.gameObject.AddComponent<BoxCollider>();
+                    box.size=Vector3.one;
+                    box.center=Vector3.up*.5f;
+                    Furniture.Custom(root,j);
+                }
+                int id=5+j;
+                extras[j].localScale=new Vector3(Data.Mm(id,0),Data.Mm(id,2),Data.Mm(id,1))*.001f;
+            }
         }
         void Apply(bool refresh=true)
         {
             studioDirty=true;
-            Validation=Data.Check();
-            if(lastSize!=Data.size)
-            {
-                Furniture.Clear(Items[0]);Furniture.Monitor(Items[0],Data.size);
-                lastSize=Data.size;
-            }
+            Validation=Data.Check(Selected);
+            SyncModels();
             if(lastFinish!=Data.finish){Furniture.Finish(Desk,Data.finish);lastFinish=Data.finish;}
+            Table.localPosition=new Vector3(deskOffset.x,Table.localPosition.y,deskOffset.y);
             Table.localRotation=Quaternion.Euler(0,Data.yaw,0);
-            for(int i=0;i<4;i++)
+            // Scale each model and its own BoxCollider together. Table and the
+            // independent footprint lines always stay in real-world metres.
+            Desk.localScale=new Vector3(Data.Mm(4,0)/1200f,1,Data.Mm(4,1)/600f);
+            Items[1].localScale=new Vector3(Data.Mm(1,0)/220f,Data.Mm(1,2)/450f,Data.Mm(1,1)/440f);
+            Items[2].localScale=new Vector3(Data.Mm(2,0)/440f,1,Data.Mm(2,1)/150f);
+            Items[3].localScale=new Vector3(Data.Mm(3,0)/68f,1,Data.Mm(3,1)/115f);
+            AR.SetFootprint(Data.Mm(4,0),Data.Mm(4,1));
+            UpdatePCVisibility();
+            for(int i=0;i<5+Data.ExtraCount;i++)
             {
-                ItemPose p=Data.items[i];
-                Items[i].SetLocalPositionAndRotation(new Vector3(p.x,0,p.z),Quaternion.Euler(0,p.angle,0));
+                if(i==4)continue;
+                var item=ItemTransform(i);
+                ItemPose p=Data.Pose(i);
+                float y=i==1 && Data.pcOnFloor?-.75f:0;
+                item.SetLocalPositionAndRotation(new Vector3(p.x,y,p.z),Quaternion.Euler(0,p.angle,0));
                 bool error=(Validation.mask&(1<<i))!=0;
                 block.SetFloat("_Conflict",error?1:0);
-                foreach(var r in Items[i].GetComponentsInChildren<MeshRenderer>())r.SetPropertyBlock(block);
+                foreach(var r in item.GetComponentsInChildren<MeshRenderer>(true))r.SetPropertyBlock(block);
                 var l=outlines[i];
-                l.enabled=error||Selected==i||Contours;
+                l.enabled=item.gameObject.activeSelf && (error||Selected==i||Contours);
                 l.startColor=l.endColor=error?bad:good;
-                l.transform.SetLocalPositionAndRotation(new Vector3(p.x,.002f,p.z),Quaternion.Euler(0,i==3?0:p.angle,0));
-                float w=i==0?.24f:i==1?.22f:i==2?.44f:.20f;
-                float d=i==0?(Data.size==24?.18f:Data.size==27?.22f:.24f):i==1?.44f:i==2?.15f:.20f;
+                if(i==0 && armRoot)
+                {
+                    foreach(var r in armRoot.GetComponentsInChildren<MeshRenderer>())r.SetPropertyBlock(block);
+                    l.transform.SetLocalPositionAndRotation(new Vector3(p.x,.002f,Data.ArmZ),Quaternion.identity);
+                    Rect(l,.08f,.06f);
+                    continue;
+                }
+                l.transform.SetLocalPositionAndRotation(new Vector3(p.x,y+.002f,p.z),Quaternion.Euler(0,i==3?0:p.angle,0));
+                float w=i==0?.24f:i==3?.20f:Data.Mm(i,0)*.001f;
+                float d=i==3?.20f:Data.Mm(i,1)*.001f;
                 Rect(l,w,d);
             }
-            float width=Data.size==24?.55f:Data.size==27?.62f:.73f;
+            float width=Data.Mm(0,0)*.001f;
             var boxes=Items[0].GetComponents<BoxCollider>();
-            boxes[0].size=new Vector3(.24f,.018f,Data.size==24?.18f:Data.size==27?.22f:.24f);
+            boxes[0].enabled=boxes[1].enabled=!Data.monitorArm;
+            boxes[0].size=new Vector3(.24f,.018f,Data.Mm(0,1)*.001f);
             boxes[2].size=new Vector3(width,width*.5625f,.036f);
             boxes[2].center=Vector3.up*(.105f+width*.28125f);
-            outlines[4].enabled=Selected==4;
+            bool deskError=(Validation.mask & 16)!=0;
+            outlines[4].enabled=Selected==4 || deskError;
             outlines[4].transform.localPosition=Vector3.up*.003f;
-            outlines[4].startColor=outlines[4].endColor=good;
-            Rect(outlines[4],1.2f,.60f);
+            outlines[4].startColor=outlines[4].endColor=deskError?bad:good;
+            Rect(outlines[4],Data.Mm(4,0)*.001f,Data.Mm(4,1)*.001f);
             Physics.SyncTransforms();
             if(refresh)UI.Refresh();
         }
@@ -293,26 +566,80 @@ namespace DeskPlanner
             es.RaycastAll(new PointerEventData(es){position=screen},uiHits);
             return uiHits.Count!=0;
         }
-        bool DeskPoint(Vector2 screen,out Vector3 p)
+        // A distant AR placement stays in the plan even when the studio cannot show it.
+        // All five PC presets remain available through the inspector.
+        static bool InStudio(float x,float z) => x*x+z*z<=1.6f*1.6f;
+        void UpdatePCVisibility()
+        {
+            var pc=Data.items[1];
+            bool visible=AR.Active || !Data.pcOnFloor || InStudio(pc.x,pc.z);
+            if(Items[1].gameObject.activeSelf==visible)return;
+            Items[1].gameObject.SetActive(visible);
+            outlines[1].enabled=visible && (Selected==1 || Contours || (Validation.mask&2)!=0);
+            if(!visible)UI.Toast("ПК за пределами студии. Выберите «Разместить ПК».");
+        }
+        bool MoveItem(int id,float x,float z)
+        {
+            if(id==1 && Data.pcOnFloor)
+            {
+                if(!AR.Active && !InStudio(x,z))return false;
+                if(AR.Active)
+                {
+                    var camera=AR.Current;
+                    var point=Table.TransformPoint(x,-.75f,z);
+                    if(Vector3.Distance(camera.transform.position,point)>camera.farClipPlane)return false;
+                }
+            }
+            var p=Data.Pose(id);
+            p.x=x;p.z=z;return true;
+        }
+        bool MoveDesk(Vector2 offset)
+        {
+            // Keep fine adjustment near its AR anchor or within the studio walls.
+            float limit=AR.Active?2f:.60f;
+            if(offset.sqrMagnitude>limit*limit+.000001f)return false;
+            deskOffset=offset;
+            return true;
+        }
+        bool DeskPoint(int id,Vector2 screen,out Vector3 p)
         {
             p=Vector3.zero;
             var ray=AR.Current.ScreenPointToRay(screen);
-            if(!new Plane(Table.up,Table.position).Raycast(ray,out var distance))return false;
-            p=Table.InverseTransformPoint(ray.GetPoint(distance));return true;
+            var origin=id==1 && Data.pcOnFloor?Table.TransformPoint(0,-.75f,0):Table.position;
+            if(!new Plane(Table.up,origin).Raycast(ray,out var distance) || distance>AR.Current.farClipPlane)return false;
+            var point=ray.GetPoint(distance);
+            // The parent stays fixed while the desk itself follows the finger.
+            var basis=id==4?Table.parent:Table;
+            p=basis?basis.InverseTransformPoint(point):point;
+            return true;
         }
         public void PointerDown(Vector2 screen)
         {
-            if(OverUI(screen)||!AR.CanEdit)return;
+            if(!AR.CanEdit || UI.Modal)return;
+            if(OverUI(screen)){ignoreUntilRelease=FingerTouch.activeTouches.Count>0;return;}
             var ray=AR.Current.ScreenPointToRay(screen);
             int i=-1;
-            if(Physics.Raycast(ray,out var h,25,1<<8))
+            if(Physics.Raycast(ray,out var h,AR.Current.farClipPlane,1<<8))
             {
                 i=Array.IndexOf(Items,h.transform);
-                if(i<0)i=4;
+                if(armRoot && h.transform.parent==armRoot)i=0;
+                else if(h.transform==Desk)
+                {
+                    // The PC can be selected in the inspector and dragged under the desktop.
+                    bool hitPC=Selected==1 && Data.pcOnFloor && Items[1].GetComponent<BoxCollider>().Raycast(ray,out _,25f);
+                    i=hitPC?1:4;
+                }
+                else if(i<0)
+                {
+                    int extra=Array.IndexOf(extras,h.transform);
+                    if(extra>=0)i=5+extra;
+                }
+                if(i<0)return;
                 Select(i);
             }
             if(i<0&&AR.Active)return;
-            if(!DeskPoint(screen,out startHit)&&i>=0&&i<4)return;
+            if(i>=0 && !DeskPoint(i,screen,out startHit))return;
+            startOffset=deskOffset;
             drag=i;startPointer=screen;snapshot=Data.Copy();savedYaw=azimuth;savedPitch=elevation;
         }
         public void PointerMove(Vector2 screen)
@@ -323,15 +650,20 @@ namespace DeskPlanner
             {
                 Orbit(savedYaw-diff.x*185f/Screen.height,savedPitch-diff.y*145f/Screen.height);UI.Refresh();return;
             }
+            if(!DeskPoint(drag,screen,out var p))return;
             if(drag==4)
             {
-                Data.yaw=snapshot.yaw+diff.x*120f/Screen.height;
-                TurningDesk|=Mathf.Abs(Data.yaw-snapshot.yaw)>1f;
+                var shift=p-startHit;
+                var offset=startOffset+new Vector2(shift.x,shift.z);
+                if(!MoveDesk(offset))return;
+                TurningDesk|=shift.sqrMagnitude>.000025f;
             }
-            else if(DeskPoint(screen,out var p))
+            else
             {
-                Data.items[drag].x=Mathf.Round((snapshot.items[drag].x+p.x-startHit.x)*200f)/200f;
-                Data.items[drag].z=Mathf.Round((snapshot.items[drag].z+p.z-startHit.z)*200f)/200f;
+                var start=snapshot.Pose(drag);
+                float x=Mathf.Round((start.x+p.x-startHit.x)*200f)/200f;
+                float z=Mathf.Round((start.z+p.z-startHit.z)*200f)/200f;
+                if(!MoveItem(drag,x,z))return;
             }
             Apply();
         }
@@ -339,7 +671,7 @@ namespace DeskPlanner
         {
             if(snapshot!=null && (drag>=0||twisting))
             {
-                if(cancel){Data=snapshot;Apply();}else FinishEdit(snapshot);
+                if(cancel){Data=snapshot;deskOffset=startOffset;Apply();}else FinishEdit(snapshot);
             }
             drag=-2;snapshot=null;twisting=false;TurningDesk=false;
         }
@@ -357,7 +689,12 @@ namespace DeskPlanner
                 zoom=1f;studioDirty=true;
                 return;
             }
-            if(lastMode!=AR.State){lastMode=AR.State;studioDirty=true;PointerUp(true);UI.Refresh();}
+            if(lastMode!=AR.State)
+            {
+                lastMode=AR.State;studioDirty=true;PointerUp(true);
+                if(placementRoot!=Table.parent){BeginHistory();Apply();}
+                else {UpdatePCVisibility();UI.Refresh();}
+            }
             if(!AR.CanEdit||UI.Modal){PointerUp(true);return;}
             var touches=FingerTouch.activeTouches;
             if(touches.Count>=2)
@@ -371,8 +708,8 @@ namespace DeskPlanner
                 {
                     if(OverUI(a)||OverUI(b)){PointerUp(true);ignoreUntilRelease=true;return;}
                     // A second finger can join a drag. Retain the original layout for cancellation.
-                    snapshot??=Data.Copy();
-                    twistStart=Selected==4?Data.yaw:Data.items[Selected].angle;
+                    if(snapshot==null){snapshot=Data.Copy();startOffset=deskOffset;}
+                    twistStart=Selected==4?Data.yaw:Data.Pose(Selected).angle;
                     twistOrigin=angle;twisting=true;ClickSound();
                 }
                 float delta=-Mathf.DeltaAngle(twistOrigin,angle);
@@ -381,7 +718,7 @@ namespace DeskPlanner
                     Data.yaw=twistStart+delta;
                     TurningDesk|=Mathf.Abs(delta)>1f;
                 }
-                else Data.items[Selected].angle=twistStart+delta;
+                else Data.Pose(Selected).angle=twistStart+delta;
                 Apply();return;
             }
             if(twisting){PointerUp();ignoreUntilRelease=true;}

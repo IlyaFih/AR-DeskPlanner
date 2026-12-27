@@ -45,24 +45,31 @@ static class LayoutTests
     {
         float actual = l.Check().gap;
         Expect(Math.Abs(actual - expected) < .0001f, "gap was " + actual + ", expected " + expected);
+        Near(l.ClearanceCm(0,1), expected);
+        Near(l.ClearanceCm(1,0), expected);
+    }
+
+    static void Near(float actual, double expected)
+    {
+        Expect(Math.Abs(actual - expected) < .0002, "expected " + expected + " cm, got " + actual);
     }
 
     static int Main()
     {
-        Test("initial layout, local axes and decimal comma", l => {
+        Test("initial layout, local axes and neutral success", l => {
             Expect(l.items[0].z > 0 && l.items[2].z < 0 && l.items[3].z < 0, "wrong Z axis");
-            Verify(l, 0, false, "До корпуса ПК 7,5 см");
+            Verify(l, 0, false, "без пересечений");
             Gap(l, 7.5f);
         });
         Test("27 and 32 inch screens, then 4 cm to the left", l => {
             l.size = 27;
-            Verify(l, 0, false, "До корпуса ПК 4 см");
+            Verify(l, 0, false);
             Gap(l, 4f);
             l.size = 32;
             Verify(l, 3, false, "1,5 см");
             Gap(l, -1.5f);
             l.items[0].x -= .04f;
-            Verify(l, 0, false, "2,5 см");
+            Verify(l, 0, false);
             Gap(l, 2.5f);
         });
         Test("touching is legal, 0.1 mm of overlap is detected", l => {
@@ -150,13 +157,310 @@ static class LayoutTests
             Verify(l, 15, true);
             Gap(l, -1.5f);
         });
+        Test("pre-resize plans with zero dimension fields use the original meshes", l => {
+            int[,] expected = { {550,180,414},{220,440,450},{440,150,32},{68,115,40},{1200,600,750} };
+            for (int id=0; id<5; id++)
+            for (int axis=0; axis<3; axis++)
+                Expect(l.Mm(id,axis)==expected[id,axis], "bad default dimension");
+            l.size=27;
+            Expect(l.Mm(0,0)==620 && l.Mm(0,1)==220 && l.Mm(0,2)==454,"27 inch preset");
+            l.size=32;
+            Expect(l.Mm(0,0)==730 && l.Mm(0,1)==240 && l.Mm(0,2)==516,"32 inch preset");
+            Expect(!l.SetDimensions(0,550,180,414) && !l.SetDimensions(5,1,1,1),"unexpected editable id");
+        });
+        Test("inclusive size limits and atomic rejection", l => {
+            int[,] low = { {120,250,250},{250,100,32},{45,80,40},{1000,500,750} };
+            int[,] high = { {350,600,600},{520,240,32},{100,160,40},{2000,1000,750} };
+            for (int id=1; id<=4; id++)
+            {
+                int i=id-1;
+                Expect(l.SetDimensions(id,low[i,0],low[i,1],low[i,2]),"minimum");
+                for(int axis=0; axis<3; axis++)
+                {
+                    Expect(Layout.MinMm(id,axis)==low[i,axis] && Layout.MaxMm(id,axis)==high[i,axis],"bad bounds");
+                    Expect(l.Mm(id,axis)==low[i,axis],"minimum ignored");
+                    foreach (int bad in new[]{low[i,axis]-1,high[i,axis]+1,int.MaxValue,int.MinValue})
+                    {
+                        int[] v = {high[i,0],high[i,1],high[i,2]};
+                        v[axis]=bad;
+                        Expect(!l.SetDimensions(id,v[0],v[1],v[2]),"accepted out-of-range value");
+                        for (int k=0;k<3;k++) Expect(l.Mm(id,k)==low[i,k],"partial write");
+                    }
+                }
+                Expect(l.SetDimensions(id,high[i,0],high[i,1],high[i,2]),"maximum");
+                for (int k=0;k<3;k++) Expect(l.Mm(id,k)==high[i,k],"maximum ignored");
+                if (id!=1) Expect(l.SetDimensions(id,low[i,0],low[i,1],0),"fixed height");
+            }
+        });
+        Test("deep copies preserve new dimensions and floor placement", l => {
+            l.pcOnFloor=true;
+            l.items[1].x=-.25f;
+            l.SetDimensions(1,185,420,513);
+            l.SetDimensions(2,384,145,32);
+            l.SetDimensions(3,62,107,40);
+            l.SetDimensions(4,1480,750,750);
+            Layout c=l.Copy();
+            Verify(c,0,false);
+            Expect(c.pcOnFloor && c.items[1].x==-.25f,"lost floor position");
+            for(int i=1;i<=4;i++) for(int a=0;a<3;a++) Expect(c.Mm(i,a)==l.Mm(i,a),"lost dimensions");
+            c.SetDimensions(4,1000,500,750);
+            c.pcOnFloor=false;
+            Expect(l.Mm(4,0)==1480 && l.pcOnFloor,"shared modifications");
+        });
+        Test("edge clearance uses supports and 20 cm travel area", l => {
+            Near(l.EdgeCm(0),9); Near(l.EdgeCm(1),3); Near(l.EdgeCm(2),6.5); Near(l.EdgeCm(3),4);
+            Near(l.ClearanceCm(0,2),11.5);
+            Near(l.ClearanceCm(2,3),1);
+            Near(l.ClearanceCm(1,3),0);
+            Near(l.ClearanceCm(0,3),Math.Sqrt(90));
+            l.SetDimensions(3,100,160,40);
+            l.items[3].angle=75;
+            Near(l.EdgeCm(3),4);
+            Near(l.ClearanceCm(3,2),1);
+            l.SetDimensions(4,1000,500,750);
+            Near(l.EdgeCm(0),4); Near(l.EdgeCm(1),-7); Near(l.EdgeCm(2),1.5); Near(l.EdgeCm(3),-1);
+            Verify(l,10,true);
+        });
+        Test("resizing a device updates pair and edge measurements", l => {
+            l.SetDimensions(1,300,440,450);
+            Gap(l,3.5f);
+            Near(l.EdgeCm(1),-1); Near(l.ClearanceCm(1,3),-4);
+            l.SetDimensions(2,520,180,32);
+            Near(l.EdgeCm(2),5); Near(l.ClearanceCm(2,3),-3);
+            Verify(l,14,true);
+            l.SetDimensions(4,1600,800,750);
+            Verify(l,14,false);
+        });
+        Test("focused error wins without hiding other mask bits", l => {
+            l.size=32;
+            l.items[3].z=-.21f;
+            l.items[2].x=-.06f;
+            Result screen=l.Check(0), keyboard=l.Check(2), mouse=l.Check(3);
+            Expect(screen.mask==15 && keyboard.mask==15 && mouse.mask==15 && screen.outside,"incomplete mask");
+            Expect(screen.message.Contains("Монитор и ПК") && screen.message.Contains("1,5 см"),screen.message);
+            Expect(keyboard.message.Contains("Зона мыши и клавиатура"),keyboard.message);
+            Expect(mouse.message.Contains("за краем"),mouse.message);
+        });
+        Test("floor PC is separate from devices and may stand beyond the desk", l => {
+            Expect(float.IsPositiveInfinity(l.LegCm(-1)) && float.IsPositiveInfinity(l.LegCm(1)),"legs on desktop");
+            l.pcOnFloor=true;
+            l.size=32;
+            foreach (float x in new[]{-.25f,.25f,0f,-1.2f,1.2f})
+            {
+                l.items[1].x=x;
+                Verify(l,0,false);
+                Expect(float.IsPositiveInfinity(l.EdgeCm(1)) && float.IsPositiveInfinity(l.Check().gap),"desk bounds on floor");
+                foreach (int id in new[]{0,2,3})
+                    Expect(float.IsPositiveInfinity(l.ClearanceCm(id,1)) && float.IsPositiveInfinity(l.ClearanceCm(1,id)),
+                           "objects on different levels collide");
+            }
+            l.items[1].x=0;
+            Expect(l.SetDimensions(1,350,600,600),"largest PC");
+            Verify(l,0,false);
+            Near(l.LegCm(-1),28.5); Near(l.LegCm(1),28.5);
+        });
+        Test("feet on both sides, rotated case and outer corners", l => {
+            l.pcOnFloor=true;
+            foreach(int side in new[]{-1,1})
+            {
+                l.items[1]=new ItemPose(side*.25f,0);
+                Near(l.LegCm(side),10); Near(l.LegCm(-side),60);
+                l.items[1].angle=90;
+                Near(l.LegCm(side),-1);
+                Verify(l,18,false,"ножка стола");
+                l.items[1]=new ItemPose(side*.503f,.501f);
+                Near(l.LegCm(side),0);
+                Verify(l,0,false);
+                l.items[1].z-=.0001f;
+                Verify(l,18,false);
+                l.items[1]=new ItemPose(side*.686f,.541f);
+                Near(l.LegCm(side),5);
+                Verify(l,0,false);
+            }
+        });
+        Test("foot boundaries scale independently in width and depth", l => {
+            l.pcOnFloor=true;
+            l.SetDimensions(1,120,250,460);
+            l.items[3].z=-.14f;
+            foreach (int w in new[]{1000,1200,1630,2000})
+            foreach (int d in new[]{500,600,820,1000})
+            foreach (int side in new[]{-1,1})
+            foreach (int angle in new[]{0,13,45,75,90,120,180,-33})
+            {
+                l.SetDimensions(4,w,d,750);
+                double a=angle*Math.PI/180;
+                double c=Math.Abs(Math.Cos(a)),s=Math.Abs(Math.Sin(a));
+                double near=.46*w/1200-(.06*c+.125*s);
+                l.items[1]=new ItemPose((float)(side*near),0,angle);
+                Near(l.LegCm(side),0); Verify(l,0,false);
+                l.items[1].x+=side*.0001f;
+                Verify(l,18,false);
+                // At 0/90 degrees the case spans the foot at the Z boundary.
+                if (angle==0 || angle==90)
+                {
+                    l.items[1]=new ItemPose((float)(side*.503*w/1200),(float)(.281*d/600+.125*c+.06*s),angle);
+                    Near(l.LegCm(side),0); Verify(l,0,false);
+                    l.items[1].z-=.0001f;
+                    Verify(l,18,false);
+                }
+            }
+        });
+        Test("old saves without extras, input limits and fallback placement", l => {
+            l.extras=null;
+            Verify(l,0,false);
+            Expect(l.ExtraCount==0 && l.Pose(1)==l.items[1] && l.Pose(4)==null,"legacy IDs");
+            Expect(l.AddExtra("   ",50,50,50)<0 && l.AddExtra("A\nB",50,50,50)<0,"blank or control character");
+            Expect(l.AddExtra("123456789012345678901",10,10,10)<0,"overlong name");
+            Expect(l.AddExtra("A",1201,10,10)<0 && l.AddExtra("A",10,601,10)<0,"too large for this desk");
+            Expect(l.AddExtra("A",9,10,10)<0 && l.AddExtra("A",10,9,10)<0 &&
+                   l.AddExtra("A",10,10,9)<0 && l.AddExtra("A",10,10,1501)<0,"invalid new dimensions");
+            Expect(l.AddExtra("  Весь стол  ",1200,600,10)==5 && l.ExtraCount==1,"exact fit");
+            Expect(l.ExtraName(5)=="Весь стол" && l.Pose(5).x==0 && l.Pose(5).z==0,"fallback not centred");
+            Near(l.EdgeCm(5),0);
+            Verify(l,47,false,"Весь стол");
+            Expect(l.SetDimensions(5,2000,1000,1500),"maximum dimensions");
+            Expect(!l.SetDimensions(5,2001,10,10) && !l.SetDimensions(5,10,1001,10) &&
+                   !l.SetDimensions(5,10,10,0),"invalid resize");
+            Expect(l.Mm(5,0)==2000 && l.Mm(5,1)==1000 && l.Mm(5,2)==1500,"partial write");
+            Verify(l,47,true,"за краем");
+            l.RemoveExtra(5);
+            Verify(l,0,false);
+        });
+        Test("six free spots, copied transforms, compact removal and highest mask bit", l => {
+            for(int i=0;i<6;i++) Expect(l.AddExtra("№"+i,40,40,100)==5+i,"addition order");
+            Expect(l.ExtraCount==Layout.MaxExtras && l.items.Length==4,"capacity");
+            Expect(l.AddExtra("Лишний",10,10,10)==-1 && l.ExtraCount==6,"seventh extra");
+            Verify(l,0,false);
+            Layout c=l.Copy();
+            Expect(c.RenameExtra(5,"12345678901234567890") && !c.RenameExtra(5,""),"rename");
+            Expect(c.SetDimensions(5,10,10,10) && !c.SetDimensions(11,10,10,10),"resize");
+            c.Pose(5).angle=30;
+            Expect(l.ExtraName(5)=="№0" && l.Pose(5).angle==0 && l.Mm(5,0)==40,"extras shared");
+            c.RemoveExtra(6);
+            c.RemoveExtra(4);
+            c.RemoveExtra(10);
+            Expect(c.ExtraCount==5 && c.ExtraName(6)=="№2" && c.ExtraName(9)=="№5","bad IDs after removal");
+            l.Pose(10).x=l.Pose(5).x;
+            l.Pose(10).z=l.Pose(5).z;
+            Verify(l,(1<<5)|(1<<10),false,"№5");
+            Near(l.ClearanceCm(5,10),-4);
+        });
+        Test("low accessories pass under display until their height exceeds 105 mm", l => {
+            int id=l.AddExtra("Колонка",100,30,105);
+            ItemPose p=l.Pose(id);
+            p.x=-.20f; p.z=.12f;
+            Verify(l,0,false);
+            Near(l.ClearanceCm(id,0),3);
+            l.SetDimensions(id,100,30,106);
+            Verify(l,33,false,"Колонка");
+            Near(l.ClearanceCm(0,id),-3.3);
+            Near(l.ClearanceCm(id,0),-3.3);
+            p.x=-.55f; p.z=0;
+            Near(l.EdgeCm(id),0);
+            p.angle=90;
+            Near(l.EdgeCm(id),3.5);
+            p.angle=45;
+            Near(l.EdgeCm(id),5-6.5/Math.Sqrt(2));
+            p.x=-.57f;
+            Verify(l,32,true,"Колонка");
+        });
+        Test("extra blocks the fixed mouse zone without touching the mouse", l => {
+            int id=l.AddExtra("Чашка",20,20,90);
+            l.Pose(id).x=.18f; l.Pose(id).z=-.23f;
+            Verify(l,40,false,"Зона мыши и «Чашка»");
+            Near(l.ClearanceCm(id,3),-4);
+            Near(l.ClearanceCm(3,id),-4);
+            l.pcOnFloor=true;
+            l.items[1].x=.18f;
+            Expect(float.IsPositiveInfinity(l.ClearanceCm(1,id)),"floor collision with accessory");
+            l.size=32;
+            l.pcOnFloor=false;
+            l.items[1].x=.46f;
+            Expect(l.Check(id).message.Contains("Чашка") && l.Check(0).message.Contains("Монитор"),"extra priority");
+            Verify(l,43,false);
+        });
+        Test("arm replaces the base while its clamp remains on the back edge", l => {
+            int id=l.AddExtra("Коврик",180,100,10);
+            l.Pose(id).x=0; l.Pose(id).z=.12f;
+            Verify(l,33,false);
+            l.monitorArm=true;
+            Near(l.ArmZ*100,27);
+            Verify(l,0,false);
+            Near(l.ClearanceCm(0,id),7);
+            Expect(l.Copy().monitorArm,"arm lost in copy");
+            l.SetDimensions(id,10,10,10);
+            l.Pose(id).x=.035f;
+            l.Pose(id).z=l.ArmZ;
+            Verify(l,33,false);
+            l.items[0].angle=75;
+            Verify(l,33,false);
+            l.RemoveExtra(id);
+            Verify(l,0,false);
+        });
+        Test("swivel panel and horizontal arm use independent geometry and height intervals", l => {
+            l.monitorArm=true;
+            l.items[0].z=.03f;
+            int id=l.AddExtra("Лампа",10,20,239);
+            l.Pose(id).z=.15f; l.Pose(id).x=0;
+            Verify(l,0,false);
+            l.SetDimensions(id,10,20,240);
+            Verify(l,33,false);
+            l.size=27; // a taller panel raises the beam
+            Verify(l,0,false);
+            l.Pose(id).x=.13f; l.Pose(id).z=.03f;
+            Verify(l,33,false);
+            l.items[0].angle=90;
+            Verify(l,0,false);
+            l.Pose(id).x=0; l.Pose(id).z=.15f;
+            Verify(l,33,false);
+        });
+        Test("clamp edge, monitor centre and arm reach are bounded inclusively", l => {
+            l.monitorArm=true;
+            l.items[0].x=-.56f;
+            Verify(l,0,false);
+            Near(l.EdgeCm(0),0);
+            l.items[0].x-=.0001f;
+            Verify(l,1,true,"Зажим");
+            l.items[0].x=0;
+            l.items[0].z=.21f;
+            Verify(l,0,false);
+            l.items[0].z+=.0001f;
+            Verify(l,1,true,"6 см");
+            l.items[0].z=-.3f;
+            Verify(l,0,false);
+            l.items[0].z-=.0001f;
+            Verify(l,1,true,"Центр");
+            l.SetDimensions(4,1200,1000,750);
+            Near(l.ArmZ*100,47);
+            l.items[0].z=-.13f;
+            Verify(l,0,false);
+            l.items[0].z-=.0001f;
+            Verify(l,1,true,"60 см");
+        });
+        Test("corrupt extra data cannot be loaded", l => {
+            l.AddExtra("A",40,50,60);
+            Action<Layout>[] edits = {
+                x=>x.extras[0]=null, x=>x.extras[0].pose=null,
+                x=>x.extras[0].name=null, x=>x.extras[0].width=0,
+                x=>x.extras[0].height=1501, x=>x.Pose(5).z=float.NaN,
+                x=>x.extras=new Layout.ExtraItem[7]
+            };
+            foreach (Action<Layout> edit in edits)
+            {
+                Layout bad=l.Copy();
+                edit(bad);
+                Expect(!bad.IsValid() && !bad.Copy().IsValid(),"corrupt extra accepted");
+            }
+        });
         Test("invalid saved data cannot be restored", l => {
             Action<Layout>[] edits = {
                 x => x.size = 0, x => x.size = 29, x => x.finish = -1, x => x.finish = 3,
                 x => x.yaw = float.PositiveInfinity, x => x.items = null,
                 x => x.items = new ItemPose[3], x => x.items = new ItemPose[5],
                 x => x.items[1] = null, x => x.items[2].x = float.NaN,
-                x => x.items[0].z = float.NegativeInfinity, x => x.items[3].angle = float.NaN
+                x => x.items[0].z = float.NegativeInfinity, x => x.items[3].angle = float.NaN,
+                x => x.deskWidthMm=999, x => x.mouseDepthMm=-1, x => x.keyboardWidthMm=99999,
+                x => x.pcHeightMm=601
             };
             foreach (Action<Layout> edit in edits)
             {

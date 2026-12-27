@@ -19,6 +19,7 @@ namespace DeskPlanner
         const int Wood = -1, Grain = -2, Edge = -3, Glow = -4, Screen = -5, Shade = -6;
         static readonly int[] Sides = { -1, 1 };
         static readonly int[] Finishes = { 0xDEAC76, 0x825540, 0xD1DAD9 };
+        static readonly int[] Samples = { 0x58A99C, 0xCD876B, 0x739CBF, 0xD2AD62, 0x9E8EBB, 0x93AE74 };
 
         public static void Build(Transform desk, Transform[] items, Transform room, int size, int finish)
         {
@@ -203,7 +204,59 @@ namespace DeskPlanner
                 }
             }
 
-            public void Save(Transform root, string name, bool studio = false, bool shadow = false)
+            // Rounded rectangular rings give a continuous edge normal, even on a
+            // non-uniformly scaled model. Keep the opaque mesh in the unit bounds.
+            public void Sample(int swatch)
+            {
+                Begin(0,0,0,swatch);
+                var paint = color;
+                const int steps = 5, count = 4*(steps+1);
+                const float corner = .095f, bevel = .05f, offset = .5f-corner;
+                int first = vertices.Count;
+                void Ring(float height, float latitude, float tint)
+                {
+                    float c = Mathf.Cos(latitude*Mathf.Deg2Rad), s = Mathf.Sin(latitude*Mathf.Deg2Rad);
+                    float radius = corner-bevel*(1-c);
+                    color = new Color32((byte)(paint.r*tint), (byte)(paint.g*tint), (byte)(paint.b*tint), 255);
+                    int row = vertices.Count;
+                    for (int q = 0; q < 4; q++)
+                    {
+                        float x = q == 0 || q == 3 ? offset : -offset;
+                        float z = q < 2 ? offset : -offset;
+                        for (int k = 0; k <= steps; k++)
+                        {
+                            float a = (q + (float)k/steps)*Mathf.PI*.5f;
+                            float u = Mathf.Cos(a), v = Mathf.Sin(a);
+                            Vertex(new Vector3(x+u*radius,height+bevel*s,z+v*radius),new Vector3(u*c,s,v*c));
+                        }
+                    }
+                    if (row == first) return;
+                    for (int i = 0; i < count; i++)
+                    {
+                        int a = row+i, b = row+(i+1)%count;
+                        Triangle(a-count,a,b-count);
+                        Triangle(b-count,a,b);
+                    }
+                }
+
+                // Dark foot and a narrow seam, then a soft highlight on the lid.
+                Ring(bevel,-90,.70f); Ring(bevel,-60,.74f); Ring(bevel,-30,.80f);
+                Ring(bevel,0,.84f); Ring(.087f,0,.84f); Ring(.10f,0,.97f);
+                Ring(1-bevel,0,1); Ring(1-bevel,30,1.02f); Ring(1-bevel,60,1.05f);
+                Ring(1-bevel,90,1.06f);
+                int last = vertices.Count-count;
+                int top = Vertex(Vector3.up,Vector3.up);
+                color = colors[first];
+                int bottom = Vertex(Vector3.zero,Vector3.down);
+                for (int i = 0; i < count; i++)
+                {
+                    int next = (i+1)%count;
+                    Triangle(bottom,first+i,first+next);
+                    Triangle(top,last+next,last+i);
+                }
+            }
+
+            public Transform Save(Transform root, string name, bool studio = false, bool shadow = false)
             {
                 Shader surface = Resources.Load<Shader>("Surface");
                 if (!surface) throw new InvalidOperationException("Missing Resources/Surface.shader");
@@ -236,6 +289,7 @@ namespace DeskPlanner
                 colors.Clear();
                 uv.Clear();
                 indices.Clear();
+                return part.transform;
             }
 
             public static void Shadow(Transform root, double w, double d)
@@ -286,20 +340,34 @@ namespace DeskPlanner
             part.Save(root, "Frame and controls");
         }
 
-        public static void Monitor(Transform root, int size)
+        public static void Custom(Transform root, int index)
+        {
+            Clear(root);
+            var part = new Part();
+            part.Sample(Samples[Mathf.Clamp(index,0,Samples.Length-1)]);
+            part.Save(root, "Size model " + (index+1));
+            Part.Shadow(root, 1, 1);
+        }
+
+        static double DisplayWidth(int size) => size == 32 ? .73 : size == 27 ? .62 : .55;
+
+        public static void Monitor(Transform root, int size, bool arm = false)
         {
             var part = new Part();
-            double w = size == 32 ? .73 : size == 27 ? .62 : .55;
+            double w = DisplayWidth(size);
             double depth = size == 32 ? .24 : size == 27 ? .22 : .18;
             double h = w*.5625, cy = .105+h/2;
-            part.Box(0, .004, 0, .232, .008, depth-.008, Black);
-            part.Box(0, .0095, 0, .24, .009, depth, Steel);
-            part.Box(0, .015, 0, .237, .003, depth-.003, Graphite);
-            part.Box(0, .017, 0, .086, .002, .062, Black);
-            part.Box(0, .0615, 0, .040, .087, .039, Graphite);
-            part.Box(0, .0615, -.0196, .022, .081, .0008, Steel);
-            part.Box(0, .061, .0196, .024, .021, .0008, Black);
-            part.Save(root, "Monitor stand");
+            if (!arm)
+            {
+                part.Box(0, .004, 0, .232, .008, depth-.008, Black);
+                part.Box(0, .0095, 0, .24, .009, depth, Steel);
+                part.Box(0, .015, 0, .237, .003, depth-.003, Graphite);
+                part.Box(0, .017, 0, .086, .002, .062, Black);
+                part.Box(0, .0615, 0, .040, .087, .039, Graphite);
+                part.Box(0, .0615, -.0196, .022, .081, .0008, Steel);
+                part.Box(0, .061, .0196, .024, .021, .0008, Black);
+                part.Save(root, "Monitor stand");
+            }
             part.Box(0, cy, -.00775, w-.012, h-.012, .0195, Graphite);
             part.Box(0, cy, .006, w, h, .021, Black);
             part.Box(0, cy+.003, .017, w-.014, h-.020, .002, Screen);
@@ -311,7 +379,68 @@ namespace DeskPlanner
                 part.Box(sign*w*.314, cy+.01, -.0177, w*.20, .005, .0006, Steel);
             }
             part.Save(root, "Display " + size);
-            Part.Shadow(root, .24, depth);
+            if (!arm) Part.Shadow(root, .24, depth);
+        }
+
+        // Dedicated unrotated parent at (monitor.x,0,0) on the tabletop. Only
+        // changing monitor size requires a rebuild; movement just adjusts poses.
+        public static void BuildArm(Transform root, int size)
+        {
+            Clear(root);
+            root.gameObject.layer = 8;
+            var part = new Part();
+            float cy = .105f + (float)DisplayWidth(size)*.28125f;
+            void Save(string name, float y, Vector3 dimensions)
+            {
+                var hit = part.Save(root,name).gameObject.AddComponent<BoxCollider>();
+                hit.center = Vector3.up*y;
+                hit.size = dimensions;
+            }
+
+            part.Box(0,.002,0,.078,.004,.058,Black);
+            part.Box(0,.009,0,.080,.010,.060,Steel);
+            part.Box(0,.016,0,.078,.004,.058,Graphite);
+            part.Box(0,.019,0,.046,.002,.046,Black);
+            foreach (int side in Sides)
+                part.Cylinder(side*.031,.019,0,.004,.002,Silver,12);
+            Save("Arm clamp",.01f,new Vector3(.08f,.02f,.06f));
+
+            part.Box(0,.01+cy*.5,0,.036,cy-.02,.038,Graphite);
+            part.Box(0,.030,0,.040,.020,.040,Black);
+            part.Box(0,.042,0,.040,.004,.040,Steel);
+            part.Box(0,cy*.5,0.0195,.014,cy-.10,.001,Steel);
+            part.SideDisk(0,cy,0,.020,.036,Black);
+            foreach (int side in Sides)
+            {
+                part.SideDisk(side*.0185,cy,0,.014,.001,Steel);
+                part.SideDisk(side*.0195,cy,0,.006,.001,Silver,12);
+            }
+            Save("Arm column",.02f+cy*.5f,new Vector3(.04f,cy,.04f));
+
+            // Unit length about Z=0. Scaling the child also scales the collider.
+            part.Box(0,cy,0,.034,.036,1,Graphite);
+            part.Box(0,cy+.019,0,.029,.002,.90,Steel);
+            part.Box(0,cy-.019,0,.028,.002,.88,Black);
+            foreach (int side in Sides)
+            {
+                part.Box(side*.01825,cy,0,.0025,.022,.67,Steel);
+                part.Box(side*.01975,cy,.28,.0005,.006,.055,Mint);
+            }
+            Save("Arm rail",cy,new Vector3(.04f,.04f,1));
+        }
+
+        public static void PositionArm(Transform root, float armZ, float monitorZ)
+        {
+            if (!root || root.childCount < 3) return;
+            root.GetChild(0).localPosition = root.GetChild(1).localPosition = new Vector3(0,0,armZ);
+            Transform rail = root.GetChild(2);
+            float span = Mathf.Abs(armZ-monitorZ);
+            // Never send a singular transform to the physics engine.
+            bool visible = span > .00001f;
+            if (rail.gameObject.activeSelf != visible) rail.gameObject.SetActive(visible);
+            if (!visible) return;
+            rail.localPosition = new Vector3(0,0,(armZ+monitorZ)*.5f);
+            rail.localScale = new Vector3(1,1,span);
         }
 
         static void Computer(Transform root)

@@ -173,8 +173,8 @@ namespace DeskPlanner.Editor
             Keep(Shader.Find("UI/DefaultETC1"));
             Keep(graphics);
             settings.ApplyModifiedPropertiesWithoutUndo();
-            PlayerSettings.bundleVersion="2.1.2";
-            PlayerSettings.Android.bundleVersionCode=5;
+            PlayerSettings.bundleVersion="2.2.0";
+            PlayerSettings.Android.bundleVersionCode=6;
             PlayerSettings.allowedAutorotateToPortrait=true;
             PlayerSettings.allowedAutorotateToPortraitUpsideDown=true;
             PlayerSettings.allowedAutorotateToLandscapeLeft=true;

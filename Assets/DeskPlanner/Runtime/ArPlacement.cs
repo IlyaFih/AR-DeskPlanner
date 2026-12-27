@@ -34,6 +34,8 @@ namespace DeskPlanner
         ARAnchor anchor;
         Transform home;
         LineRenderer outline;
+        int previewWidth, previewDepth;
+        string previewHint;
         // Invalidate a pending launch without stopping shared ARSession checks.
         int launchVersion;
         public bool Connecting => State==Phase.Starting && !arCamera.gameObject.activeInHierarchy;
@@ -49,19 +51,29 @@ namespace DeskPlanner
             studioCamera.cullingMask &= ~LayerMask.GetMask("XR Simulation");
 #endif
             anchors.trackablesChanged.AddListener(OnAnchorsChanged);
-            var target=new GameObject("Floor preview 120 x 60");
+            var target=new GameObject("Floor preview");
             target.transform.SetParent(transform,false);
             outline=target.AddComponent<LineRenderer>();
             outline.useWorldSpace=false;
             outline.loop=true;
             outline.positionCount=4;
-            outline.SetPositions(new[]{new Vector3(-.6f,.004f,-.3f),new Vector3(.6f,.004f,-.3f),
-                new Vector3(.6f,.004f,.3f),new Vector3(-.6f,.004f,.3f)});
             outline.widthMultiplier=.012f;
             outline.sharedMaterial=new Material(Resources.Load<Shader>("Markers"));
             outline.startColor=outline.endColor=new Color(.18f,1f,.72f);
             outline.enabled=false;
             Hint="";
+        }
+        public void SetFootprint(int widthMm,int depthMm)
+        {
+            if(previewWidth==widthMm && previewDepth==depthMm)return;
+            previewWidth=widthMm;previewDepth=depthMm;
+            float x=widthMm*.0005f,z=depthMm*.0005f;
+            outline.SetPosition(0,new Vector3(-x,.004f,-z));
+            outline.SetPosition(1,new Vector3( x,.004f,-z));
+            outline.SetPosition(2,new Vector3( x,.004f, z));
+            outline.SetPosition(3,new Vector3(-x,.004f, z));
+            string size=$"{widthMm/10f:0.#} × {depthMm/10f:0.#}".Replace('.',',');
+            previewHint="Проверьте контур "+size+" см на полу";
         }
         void OnDestroy()
         {
@@ -284,10 +296,11 @@ namespace DeskPlanner
                 Hint="Медленно наведите камеру на пол";
                 return;
             }
-            outline.transform.SetPositionAndRotation(pose.position,pose.rotation);
+            // Confirm keeps the tabletop's local yaw when parenting it to the anchor.
+            outline.transform.SetPositionAndRotation(pose.position,pose.rotation*tabletop.localRotation);
             if(State!=Phase.Ready)Signal?.Invoke(true);
             State=Phase.Ready;
-            Hint="Проверьте контур 120 × 60 см на полу";
+            Hint=previewHint;
         }
     }
 }

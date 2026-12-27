@@ -16,13 +16,20 @@ namespace DeskPlanner
         Sprite rounded;
         RectTransform root, bar, studio, leave, tools, views, scan, target, arActions, actions;
         RectTransform sheet, dialog, notice, bubble, shift, sizes, rotation, welcome, disclosure;
-        RectTransform tabs, status, material, divider, materialLine, toolLabel, collapse, reopen;
+        RectTransform tabs, status, material, divider, properties, toolLabel, collapse, reopen;
+        Text welcomeText, mountCaption, listCaption;
+        Button pcPosition, dimensions, gaps, mount, removeItem;
+        RectTransform deskTabs, editActions;
+        Button moveDesk, finishDesk, undo, redo;
+        bool deskShift;
+        readonly Button[] steps = new Button[3];
+        readonly int[] cm = { 1, 4, 10 };
+        int step;
         Text title, spec, clearance, angle, finish, hint, tip, fps, toast, editingHint, deskHint;
         Button contours, place, save, arSave, help;
         readonly Button[] objects = new Button[5], inches = new Button[3],
                           finishes = new Button[3], viewsList = new Button[3];
         readonly string[] labels = { "Монитор", "Системный блок", "Клавиатура", "Мышь", "Стол" };
-        readonly string[] specs = { "", "22 x 44 см", "44 x 15 см", "6,8 x 11,5 см", "120 x 60 см" };
         readonly string[] wood = { "Дуб", "Орех", "Иней" };
         readonly int[] screens = { 24, 27, 32 };
         readonly Color ink = Hex("123D3C"), green = Hex("06675D"), mint = Hex("CDF3DF"),
@@ -222,7 +229,10 @@ namespace DeskPlanner
         void BuildTools()
         {
             tools = Card(root,"Inspector",925,116,334,522);
-            toolLabel=Label(tools,"РАБОЧЕЕ МЕСТО",20,15,178,25,14,green,true).rectTransform;
+            var list=Btn(tools,"Свои предметы",20,6,180,42,ShowExtras,false,16);
+            toolLabel=(RectTransform)list.transform;
+            list.image.color=mint;
+            listCaption=list.GetComponentInChildren<Text>();
             collapse=(RectTransform)Btn(tools,"Скрыть",208,5,106,42,ToggleTools,false,15).transform;
             collapse.GetComponent<Image>().color=Hex("EDF4EF");
             reopen=(RectTransform)Btn(root,"Настроить",0,0,158,56,ToggleTools,true,18).transform;
@@ -235,28 +245,55 @@ namespace DeskPlanner
                 Icon(objects[i].transform,i);
             }
             divider=Box(tools,"Divider",20,105,294,1,line,0);
-            title=Label(tools,"",20,114,188,38,23,ink,true);
-            spec=Label(tools,"",206,114,108,38,15,muted,false,TextAnchor.MiddleRight);
-            sizes=Node(tools,"Sizes",20,159,294,46);
-            shift=Node(tools,"Shift",20,275,294,46);
-            editingHint=Label(tools,"",20,155,294,54,16,muted);
-            deskHint=Label(tools,"Поворот всего стола",20,275,294,46,16,ink,true);
-            rotation=Node(tools,"Rotation",20,331,294,46);
+            title=Label(tools,"",20,114,170,38,22,ink,true);
+            spec=Label(tools,"",190,114,124,38,15,muted,false,TextAnchor.MiddleRight);
+            properties=Node(tools,"Properties",20,159,294,102);
+            sizes=Node(properties,"Sizes",0,0,294,46);
             for(int i=0;i<3;i++)
             {
                 int index=i;
-                inches[i]=Btn(sizes,screens[i]+"\"",100*i,0,94,46,() => app.SetSize(screens[index]),false,20);
-                int step=i==0 ? -1 : i==1 ? 1 : -4;
-                var b=Btn(shift,(step>0?"+":"")+step+" см",100*i,0,94,46,() => app.Shift(step));
-                b.image.color=i==2?mint:Hex("EDF4EF");
+                inches[i]=Btn(sizes,screens[i]+"″",100*i,0,94,46,() => app.SetSize(screens[index]),false,20);
             }
-            status=Box(tools,"Clearance",20,216,294,49,mint);
-            clearance=Label(status,"",12,0,270,49,16,green,true);
+            dimensions=Btn(properties,"Размеры",0,0,142,46,ShowDimensions);
+            dimensions.image.color=mint;
+            gaps=Btn(properties,"Зазоры",152,0,142,46,ShowClearances);
+            gaps.image.color=Hex("E6F2EE");
+            pcPosition=Btn(properties,"Разместить ПК",132,56,162,46,ShowPlacement);
+            pcPosition.image.color=Hex("E6F2EE");
+            mount=Btn(properties,"Крепление",0,56,142,46,ShowMount);
+            mount.image.color=mint;
+            mountCaption=mount.GetComponentInChildren<Text>();
+            removeItem=Btn(properties,"Удалить",152,56,142,46,ConfirmRemove);
+            removeItem.image.color=Hex("FBECE5");
+            removeItem.GetComponentInChildren<Text>().color=bad;
+            editingHint=Label(properties,"",0,56,294,46,16,muted);
+            deskHint=Label(properties,"Высота 75 см",152,0,142,46,16,muted,false,TextAnchor.MiddleCenter);
+            deskTabs=Node(properties,"Desk tabs",0,56,294,46);
+            moveDesk=Btn(deskTabs,"Сдвиг",0,0,142,46,()=>{deskShift=true;app.ClickSound();Refresh();});
+            finishDesk=Btn(deskTabs,"Отделка",152,0,142,46,()=>{deskShift=false;app.ClickSound();Refresh();});
+            shift=Node(tools,"Shift",20,275,294,102);
+            Label(shift,"Шаг",0,0,60,46,16,ink,true);
+            for(int i=0;i<3;i++)
+            {
+                int index=i;
+                steps[i]=Btn(shift,cm[i]+" см",63+79*i,0,73,46,() => {
+                    step=index;
+                    app.ClickSound();
+                    Refresh();
+                });
+            }
+            string[] move={"Влево","Вправо","Ближе","Дальше"};
+            for(int i=0;i<4;i++)
+            {
+                int dx=i==0?-1:i==1?1:0, dz=i==2?-1:i==3?1:0;
+                Btn(shift,move[i],75*i,56,69,46,() => app.Nudge(dx*cm[step],dz*cm[step]),false,15)
+                    .image.color=Hex("EDF4EF");
+            }
+            rotation=Node(tools,"Rotation",20,390,294,46);
             Btn(rotation,"-5°",0,0,94,46,() => app.Turn(-5)).image.color=Hex("EDF4EF");
             angle=Label(rotation,"",98,0,98,46,16,muted,false,TextAnchor.MiddleCenter);
             Btn(rotation,"+5°",200,0,94,46,() => app.Turn(5)).image.color=Hex("EDF4EF");
-            materialLine=Box(tools,"Finish divider",20,391,294,1,line,0);
-            material=Node(tools,"Finish",20,401,294,97);
+            material=Node(tools,"Finish",20,275,294,97);
             Label(material,"Столешница",0,0,165,35,17,ink,true);
             finish=Label(material,"",165,0,129,35,16,muted,false,TextAnchor.MiddleRight);
             Color[] colors={Hex("DFAE77"),Hex("83553D"),Hex("CEDBD7")};
@@ -267,10 +304,31 @@ namespace DeskPlanner
                 Set(b.GetComponentInChildren<Text>().rectTransform,24,0,66,48);
                 Box(b.transform,"Sample",9,16,16,16,colors[i],8);
             }
+            var alert=Btn(tools,"Конфликт",20,446,294,52,FocusProblem,true,16);
+            alert.image.color=bad;
+            status=(RectTransform)alert.transform;
+            clearance=alert.GetComponentInChildren<Text>();
+            Set(clearance.rectTransform,9,0,276,52);
+            editActions=Node(tools,"History",20,448,294,46);
+            undo=Btn(editActions,"Отменить",0,0,142,46,app.Undo);
+            redo=Btn(editActions,"Повторить",152,0,142,46,app.Redo);
+            undo.image.color=redo.image.color=Hex("E6F2EE");
             arActions=Node(tools,"AR tools",14,512,306,46);
             Btn(arActions,"Перенести",0,0,104,46,() => app.AR.ResetFloor(),false,15);
             Btn(arActions,"Открыть",106,0,90,46,ShowLoad,false,15);
             arSave=Btn(arActions,"Сохранить",198,0,108,46,ShowSave,true,15);
+        }
+
+        void FocusProblem()
+        {
+            int mask=app.Validation.mask;
+            if((mask & (1<<app.Selected))!=0 && app.Selected!=4)
+            {
+                ShowClearances();
+                return;
+            }
+            for(int i=0;i<5+app.Data.ExtraCount;i++)
+                if(i!=4 && (mask & (1<<i))!=0) { app.Select(i); return; }
         }
 
         void BuildViews()
@@ -288,7 +346,7 @@ namespace DeskPlanner
             welcome=Card(root,"AR welcome",0,243,568,206);
             Label(welcome,"ПРИМЕРКА В AR",30,24,500,24,15,green,true);
             Label(welcome,"Где поставить стол?",30,56,510,45,31,ink,true);
-            Label(welcome,"Освободите место 120 × 60 см. Направьте камеру на пол и медленно поверните телефон, пока не появится зелёный контур.",30,108,508,76,19,ink);
+            welcomeText=Label(welcome,"",30,108,508,76,19,ink);
             scan=Card(root,"Floor placement",0,610,720,70);
             hint=Label(scan,"",17,0,510,70,17,ink,true);
             place=Btn(scan,"Поставить стол",536,10,174,50,() => app.AR.Confirm(),true);
@@ -301,42 +359,73 @@ namespace DeskPlanner
             privacy.GetComponentInChildren<Text>().color=green;
         }
 
+        static string Number(float cm) => cm.ToString("0.#",CultureInfo.InvariantCulture).Replace('.',',');
+        static string Footprint(Layout data,int id) =>
+            Number(data.Mm(id,0)*.1f)+" × "+Number(data.Mm(id,1)*.1f)+" см";
+
+        string ItemName(int id) => id<5?labels[id]:app.Data.ExtraName(id);
+
         public void Refresh()
         {
-            if (!root) return;
-            Layout data=app.Data;
-            Result result=app.Validation;
+            if(!root)return;
+            var data=app.Data;
+            var result=app.Validation;
             int id=app.Selected;
-            for(int i=0;i<5;i++) objects[i].image.color=i==id?mint:milk;
+            bool monitor=id==0, pc=id==1, desk=id==4;
+            for(int i=0;i<5;i++)
+            {
+                bool issue=(result.mask & 1<<i)!=0;
+                objects[i].image.color=i==id?mint:issue?Hex("FFDFD4"):milk;
+            }
             for(int i=0;i<3;i++)
             {
                 Choose(inches[i],screens[i]==data.size);
                 Choose(finishes[i],i==data.finish);
                 Choose(viewsList[i],i==app.View);
+                Choose(steps[i],step==i);
             }
             Choose(contours,app.Contours);
-            specs[0]=(data.size==24?"55":data.size==27?"62":"73")+" см";
-            title.text=labels[id];
-            spec.text=specs[id];
+            title.text=ItemName(id);
+            mountCaption.text=data.monitorArm?"Кронштейн":"Подставка";
+            listCaption.text=data.ExtraCount>0?"Свои предметы · "+data.ExtraCount:"+ Свой предмет";
+            toolLabel.GetComponent<Image>().color=id>4?green:mint;
+            listCaption.color=id>4?white:green;
+            spec.text=monitor?data.size+"″ · "+Number(data.Mm(0,0)*.1f)+" см":Footprint(data,id);
             finish.text=wood[data.finish];
-            Visible(sizes,id==0);
-            Visible(shift,id!=4);
-            Visible(editingHint,id!=0);
-            Visible(deskHint,id==4);
-            editingHint.text=id==3?"Оставьте свободный квадрат 20 x 20 см для движения мыши.":
-                id==4?"Измените угол стола и выберите отделку столешницы.":
-                "Перетащите предмет по столу или выберите шаг сдвига.";
-            angle.text=Mathf.RoundToInt(Mathf.DeltaAngle(0,id==4?data.yaw:data.items[id].angle))+"°";
-            clearance.text=result.message;
-            clearance.color=result.ok?green:white;
-            clearance.transform.parent.GetComponent<Image>().color=result.ok?Hex("E2F5EA"):bad;
-            string gap=result.gap.ToString("0.#",CultureInfo.InvariantCulture).Replace('.',',');
-            tip.text=!result.ok?result.message:id==0?data.size+"\"   "+gap+" см до ПК":
-                     id==3?"Зона мыши   20 x 20 см":labels[id]+"   "+specs[id];
-            bubble.GetComponent<Image>().color=result.ok?ink:bad;
+
+            // Recompute the entire inspector for every selection, plan and reset.
+            Visible(sizes,monitor);
+            Visible(dimensions,!monitor);
+            Visible(gaps,!desk);
+            Visible(pcPosition,pc);
+            Visible(mount,monitor);
+            Visible(removeItem,id>4);
+            Visible(editingHint,!monitor && !desk);
+            Visible(deskTabs,desk);
+            Choose(moveDesk,deskShift);
+            Choose(finishDesk,!deskShift);
+            Visible(shift,!desk || deskShift);
+            Visible(material,desk && !deskShift);
+            undo.interactable=app.CanUndo;
+            redo.interactable=app.CanRedo;
+            Visible(deskHint,desk);
+            Set((RectTransform)gaps.transform,152,monitor?56:0,142,46);
+            Set(editingHint.rectTransform,0,56,pc?129:id>4?146:294,46);
+            editingHint.text=id>4?"Высота "+Number(data.Mm(id,2)*.1f)+" см":
+                pc?(data.pcOnFloor?"На полу":"На столе"):
+                id==2?"Перетащите клавиатуру или выберите шаг и направление.":
+                id==3?"Зона движения мыши 20 × 20 см. Оставьте её свободной.":"";
+            angle.text=Mathf.RoundToInt(Mathf.DeltaAngle(0,desk?data.yaw:data.Pose(id).angle))+"°";
+            bool involved=(result.mask & (1<<id))!=0;
+            Visible(status,!result.ok);
+            clearance.text=result.ok?"":involved?result.message:"Есть пересечение. Показать";
+            tip.text=involved?result.message:ItemName(id)+"   "+spec.text;
+            bubble.GetComponent<Image>().color=involved?bad:ink;
             save.interactable=arSave.interactable=result.ok;
+            welcomeText.text="Освободите место "+Footprint(data,4)+". Направьте камеру на пол и медленно перемещайте телефон до появления контура.";
         }
 
+        public void ClearNotice() => Visible(notice,false);
         public void Toast(string message)
         {
             toast.text=message;
@@ -392,29 +481,30 @@ namespace DeskPlanner
         void LayoutTools(bool active,bool stacked)
         {
             // Fixed docking, independent of the desk pose, camera and selection.
-            float w=stacked?636:334, h=stacked?298:active?572:522;
+            float w=stacked?636:334;
+            float alertHeight=app.Validation.ok?0:62;
+            float h=(stacked?298:active?564:510)+alertHeight;
             float x=stacked?(left+right-w)*.5f:right-w;
-            float y=stacked?bottom-h:active?(top+bottom-h)*.5f:top+94;
+            float y=stacked?bottom-h:active?(top+bottom-626)*.5f:top+94;
             Set(tools,x,y,w,h);
             Set(reopen,right-158,bottom-56,158,56);
             Visible(arActions,active);
             Visible(divider,!stacked);
-            Visible(materialLine,!stacked);
-            Set(toolLabel,stacked?326:20,stacked?24:15,178,25);
-            Set(collapse,stacked?514:208,stacked?14:6,106,42);
+            Set(toolLabel,stacked?326:20,stacked?15:6,180,42);
+            Set(collapse,stacked?514:208,stacked?15:6,106,42);
             Set(tabs,stacked?16:20,stacked?14:52,294,46);
             float col=stacked?16:20, other=stacked?326:20;
-            float row=stacked?(active?70:82):114;
-            Set(title.rectTransform,col,row,188,38);
-            Set(spec.rectTransform,col+186,row,108,38);
-            Set(sizes,col,row+45,294,46);
-            Set(editingHint.rectTransform,col,row+41,294,54);
-            Set(status,col,stacked?(active?174:216):216,294,49);
-            Set(shift,other,stacked?70:275,294,46);
-            Set(deskHint.rectTransform,other,stacked?70:275,294,46);
-            Set(rotation,other,stacked?126:331,294,46);
-            Set(material,other,stacked?185:401,294,97);
-            Set(arActions,stacked?10:14,stacked?235:512,306,46);
+            float row=stacked?(active?70:96):114;
+            Set(title.rectTransform,col,row,170,38);
+            Set(spec.rectTransform,col+170,row,124,38);
+            Set(properties,col,row+45,294,102);
+            float moveY=stacked?70:275;
+            Set(shift,other,moveY,294,102);
+            Set(material,other,moveY,294,97);
+            Set(rotation,other,moveY+115,294,46);
+            Set(status,other,stacked?295:446,294,52);
+            Set(editActions,other,stacked?237:448+alertHeight,294,46);
+            Set(arActions,stacked?10:14,stacked?237:504+alertHeight,306,46);
             if(!active)
             {
                 float viewsY=stacked && !folded?y-70:bottom-60;
@@ -494,8 +584,8 @@ namespace DeskPlanner
             { Visible(bubble,false); return; }
             int id=app.Selected;
             float lift=id==0?.105f+(app.Data.size==24?.55f:app.Data.size==27?.62f:.73f)*.5625f:
-                       id==1?.45f:id==4?.02f:.045f;
-            Transform item=id==4?app.Table:app.Items[id];
+                       id==1?.45f:id==4?.02f:id>=5?1f:.045f;
+            Transform item=id==4?app.Table:app.ItemTransform(id);
             Vector3 pt=ar.Current.WorldToScreenPoint(item.TransformPoint(0,lift,0));
             bool inFrame=pt.z>0 && pt.x*k>left && pt.x*k<right-334 && pt.y*k>0 && pt.y*k<height;
             Visible(bubble,inFrame);
@@ -505,6 +595,182 @@ namespace DeskPlanner
             float y=Mathf.Clamp(height-pt.y*k-54,top+74,bottom-110);
             Set(bubble,x,y,w,42);
             Set(tip.rectTransform,10,0,w-20,42);
+        }
+
+        void ShowMount()
+        {
+            Open("Крепление монитора",386);
+            Body("Подставка занимает на столе 24 × "+Number(app.Data.Mm(0,1)*.1f)+
+                 " см. Кронштейн крепится зажимом 8 × 6 см к заднему краю.",104,70);
+            Body("При перемещении экрана зажим сдвигается вдоль края. Вылет кронштейна до 60 см.",182,70);
+            var stand=Btn(dialog,"Подставка",30,280,230,60,()=>{ if(app.SetMonitorArm(false))CloseModal(); });
+            var arm=Btn(dialog,"Кронштейн",270,280,240,60,()=>{ if(app.SetMonitorArm(true))CloseModal(); });
+            Choose(stand,!app.Data.monitorArm);
+            Choose(arm,app.Data.monitorArm);
+        }
+
+        void ShowPlacement()
+        {
+            Open("Размещение ПК",462);
+            Body("Выберите начальное место. Затем потяните корпус или сдвиньте кнопками в нужном направлении.",100,68);
+            string[] names={"На стол","Под стол слева","Под стол справа","Рядом слева","Рядом справа"};
+            for(int i=0;i<5;i++)
+            {
+                int mode=i;
+                int row=(i+1)/2;
+                var b=Btn(dialog,names[i],i==0 || i%2==1?30:276,183+62*row,i==0?480:234,54,
+                    ()=>{CloseModal();app.PlacePC(mode);},false,18);
+                b.image.color=i==0?mint:Hex("EDF4EF");
+            }
+            Body("На полу проверяются пересечения с опорами стола. Учитывайте также реальную мебель в комнате.",374,66);
+        }
+
+        void ShowClearances()
+        {
+            int id=app.Selected;
+            var data=app.Data;
+            bool floor=id==1 && data.pcOnFloor;
+            int count=floor?2:4+data.ExtraCount;
+            float y=106;
+            Open("Зазоры · "+ItemName(id),292+36*count);
+            void Value(string label,float gap)
+            {
+                bool split=float.IsInfinity(gap);
+                float abs=Mathf.Abs(gap);
+                string value=split?"На другом уровне":gap==0?"Касание":
+                    (gap<0?"Пересечение  ":"")+(abs<.05f?"< 0,1":Number(abs))+" см";
+                Label(dialog,label,30,y,245,35,17,ink);
+                Label(dialog,value,276,y,234,35,17,gap<0?bad:split?muted:green,true,TextAnchor.MiddleRight);
+                Stroke(dialog,30,y+35,480,1,line);
+                y+=36;
+            }
+            if(floor)
+            {
+                Value("Левая опора",data.LegCm(-1));
+                Value("Правая опора",data.LegCm(1));
+            }
+            else
+            {
+                Value(id==0 && data.monitorArm?"Запас хода крепления":"Ближайший край",data.EdgeCm(id));
+                for(int i=0;i<5+data.ExtraCount;i++)
+                    if(i!=id && i!=4)Value(i==3?"Мышь и её зона":ItemName(i),data.ClearanceCm(id,i));
+            }
+            Body(floor?"Для корпуса на полу показаны расстояния до опор стола. Предметы на столешнице выше корпуса.":
+                "Зазоры считаются между частями на одной высоте. Для мыши учитывается зона 20 × 20 см, для монитора у края стола — его опора.",y+9,82);
+            Btn(dialog,"Готово",30,y+107,480,52,CloseModal,true,18);
+        }
+
+        void ShowExtras()
+        {
+            int n=app.Data.ExtraCount;
+            if(n==0){EditDimensions(true);return;}
+            Open("Свои предметы",237+56*n);
+            Body("Выберите предмет для настройки.",100,36);
+            for(int i=0;i<n;i++)
+            {
+                int id=i+5;
+                var btn=Btn(dialog,ItemName(id),30,144+56*i,480,48,()=>{CloseModal();app.Select(id);},false,17);
+                var caption=btn.GetComponentInChildren<Text>();
+                Set(caption.rectTransform,13,0,254,48);
+                caption.alignment=TextAnchor.MiddleLeft;
+                btn.image.color=app.Selected==id?mint:Hex("EDF4EF");
+                Label(btn.transform,Footprint(app.Data,id),270,0,196,48,16,muted,false,TextAnchor.MiddleRight);
+            }
+            if(n<Layout.MaxExtras)
+                Btn(dialog,"+ Добавить предмет",30,150+56*n,480,54,()=>EditDimensions(true),true,18);
+            else Body("Для нового предмета удалите один из шести.",150+56*n,54);
+        }
+
+        void ConfirmRemove()
+        {
+            Open("Убрать предмет?",278);
+            Body("Предмет «"+ItemName(app.Selected)+"» исчезнет из текущей расстановки. Сохранённые планы останутся без изменений.",103,86);
+            Btn(dialog,"Отмена",30,202,210,49,CloseModal);
+            Btn(dialog,"Убрать",250,202,260,49,()=>{CloseModal();app.RemoveSelectedExtra();},true);
+        }
+
+        InputField EntryBox(string name,string initial,float x,float y,float w,bool numeric)
+        {
+            var border=Box(dialog,name,x,y,w,52,line,10,true);
+            var input=Box(border,"Input",2,2,w-4,48,white,8,true);
+            var t=Label(input,"",10,0,w-24,48,19,ink,true,numeric?TextAnchor.MiddleCenter:TextAnchor.MiddleLeft);
+            t.resizeTextForBestFit=false;
+            t.horizontalOverflow=HorizontalWrapMode.Overflow;
+            var entry=input.gameObject.AddComponent<InputField>();
+            entry.targetGraphic=input.GetComponent<Image>();
+            entry.textComponent=t;
+            entry.characterLimit=numeric?6:20;
+            entry.lineType=InputField.LineType.SingleLine;
+            if(numeric)
+            {
+                entry.keyboardType=TouchScreenKeyboardType.DecimalPad;
+                entry.onValidateInput=(s,i,c)=> (c>='0'&&c<='9') || c==',' || c=='.'?c:'\0';
+            }
+            entry.text=initial;
+            return entry;
+        }
+
+        static int ReadMm(InputField input)
+        {
+            string s=input.text.Trim().Replace(',','.');
+            if(!decimal.TryParse(s,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal cmValue)
+                || cmValue<0 || cmValue>1000 || decimal.Truncate(cmValue*10)!=cmValue*10)return -1;
+            return (int)(cmValue*10);
+        }
+
+        void ShowDimensions() => EditDimensions(false);
+        void EditDimensions(bool create)
+        {
+            int id=create?5:app.Selected;
+            int axes=id==1 || id>=5?3:2;
+            float y=create?198:155;
+            float last=y+axes*78;
+            Open(create?"Свой предмет":"Размеры · "+ItemName(id),last+117);
+            InputField nameBox=null;
+            if(create)
+            {
+                Label(dialog,"Название",30,104,144,52,18,ink,true);
+                nameBox=EntryBox("Название","Предмет "+(app.Data.ExtraCount+1),180,104,330,false);
+                Label(dialog,"Макет в виде блока на столе. Размеры в сантиметрах.",30,158,480,35,16,muted);
+            }
+            else Label(dialog,"Размеры в сантиметрах. Можно ввести число вручную.",30,100,480,44,16,muted);
+            string[] names={"Ширина","Глубина","Высота"};
+            var fields=new InputField[axes];
+            for(int i=0;i<axes;i++)
+            {
+                int lo=Layout.MinMm(id,i), hi=Layout.MaxMm(id,i);
+                int initial=create?(i==2?120:100):app.Data.Mm(id,i);
+                float row=y+i*78;
+                Label(dialog,names[i],30,row,166,28,18,ink,true);
+                Label(dialog,Number(lo*.1f)+"–"+Number(hi*.1f)+" см",30,row+28,168,26,15,muted);
+                var input=fields[i]=EntryBox(names[i],Number(initial*.1f),265,row,176,true);
+                int increment=id==3?1:id==4?50:10;
+                void Adjust(int direction)
+                {
+                    int mm=ReadMm(input);
+                    if(mm<0)mm=initial;
+                    input.text=Number(Mathf.Clamp(mm+direction*increment,lo,hi)*.1f);
+                }
+                Btn(dialog,"−",202,row,54,52,()=>Adjust(-1),false,24).image.color=Hex("E6F2EE");
+                Btn(dialog,"+",450,row,60,52,()=>Adjust(1),false,24).image.color=Hex("E6F2EE");
+            }
+            Btn(dialog,"Отмена",30,last+29,156,56,CloseModal);
+            Btn(dialog,create?"Добавить":"Применить",196,last+29,314,56,()=>{
+                var values=new int[3];
+                for(int i=0;i<axes;i++)
+                {
+                    int mm=ReadMm(fields[i]);
+                    if(mm<Layout.MinMm(id,i) || mm>Layout.MaxMm(id,i))
+                    { Toast("Проверьте поле «"+names[i]+"». Точность до 0,1 см.");return; }
+                    values[i]=mm;
+                }
+                if(axes==2)values[2]=app.Data.Mm(id,2);
+                if(create && string.IsNullOrWhiteSpace(nameBox.text))
+                { Toast("Введите название предмета");return; }
+                bool valid=create?app.AddExtra(nameBox.text.Trim(),values[0],values[1],values[2]):
+                    app.ResizeSelected(values[0],values[1],values[2]);
+                if(valid)CloseModal();
+            },true,18);
         }
 
         public void CloseModal()
@@ -545,16 +811,16 @@ namespace DeskPlanner
             {
                 Open("Примерка в комнате",498);
                 Body("1. Наведите камеру на свободный участок пола. Медленно перемещайте телефон и следите за препятствиями.",104,63);
-                Body("2. Проверьте зелёный контур 120 × 60 см. Нажмите «Поставить стол». Для смены места нажмите «Перенести».",172,64);
-                Body("3. Нажмите «Скрыть» для обзора и «Настроить» для правки. Режим без камеры доступен в «3D-студии».",240,58);
+                Body("2. Проверьте зелёный контур "+Footprint(app.Data,4)+". Нажмите «Поставить стол». Для смены места нажмите «Перенести».",172,64);
+                Body("3. Одним пальцем двигайте стол или предмет, двумя поворачивайте. Кнопка «Отменить» вернёт последний шаг.",240,62);
                 Privacy(305);
                 Btn(dialog,"Продолжить",30,429,480,51,CloseModal,true,18);
                 return;
             }
-            Open("Поместится ли монитор 32\"?",536);
-            Body("1. Сравните три размера монитора. Красная метка покажет, где экран задевает корпус ПК.",105,55);
-            Body("2. Перетяните предмет по столу или сдвиньте кнопками. Поверните его двумя пальцами либо кнопками угла.",165,65);
-            Body("3. Оставьте для мыши 20 x 20 см. Выберите отделку и сохраните план. Для обзора потяните за фон.",235,65);
+            Open("Как настроить рабочее место",536);
+            Body("1. Выберите предмет. У монитора можно сменить крепление, у ПК — выбрать место на столе или полу.",105,55);
+            Body("2. Нажмите «Размеры» для ввода габаритов или «Зазоры» для проверки. При пересечении появится предупреждение.",165,65);
+            Body("3. Двигайте предметы и стол одним пальцем, поворачивайте двумя. Кнопка «Отменить» вернёт последний шаг.",235,65);
             Privacy(313);
             Btn(dialog,"К столу",30,455,480,53,CloseModal,true,18);
         }
