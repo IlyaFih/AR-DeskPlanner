@@ -173,8 +173,8 @@ namespace DeskPlanner.Editor
             Keep(Shader.Find("UI/DefaultETC1"));
             Keep(graphics);
             settings.ApplyModifiedPropertiesWithoutUndo();
-            PlayerSettings.bundleVersion="2.3.0";
-            PlayerSettings.Android.bundleVersionCode=7;
+            PlayerSettings.bundleVersion="2.3.1";
+            PlayerSettings.Android.bundleVersionCode=8;
             PlayerSettings.allowedAutorotateToPortrait=true;
             PlayerSettings.allowedAutorotateToPortraitUpsideDown=true;
             PlayerSettings.allowedAutorotateToLandscapeLeft=true;
@@ -186,7 +186,12 @@ namespace DeskPlanner.Editor
         }
 
         [MenuItem("DeskPlanner/Build Android APK")]
-        public static void Android()
+        public static void Android() => BuildApk(BuildOptions.None);
+
+        [MenuItem("DeskPlanner/Build and run on Android")]
+        public static void AndroidRun() => BuildApk(BuildOptions.AutoRunPlayer);
+
+        static void BuildApk(BuildOptions options)
         {
             if(EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new BuildFailedException("Stop Play Mode before building.");
@@ -212,7 +217,7 @@ namespace DeskPlanner.Editor
             AssetDatabase.SaveAssets();
             var report=BuildPipeline.BuildPlayer(new BuildPlayerOptions{
                 scenes=new[]{ScenePath},locationPathName="Builds/DeskPlanner-Unity.apk",
-                target=BuildTarget.Android,options=BuildOptions.None});
+                target=BuildTarget.Android,options=options});
             if(report.summary.result!=BuildResult.Succeeded)
                 throw new BuildFailedException("DeskPlanner APK build failed: "+report.summary.result);
             Debug.Log("DeskPlanner: Android APK built, bytes = "+report.summary.totalSize);
