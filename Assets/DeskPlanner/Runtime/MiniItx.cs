@@ -9,10 +9,10 @@ namespace DeskPlanner
         // (mini-itx-board.webp and mini-itx-rear-panel.webp). A visual approximation
         // for layout planning. The PCB is 170 mm square; socket overhangs and
         // component heights are estimated from the two complementary views.
-        public static void MiniItx(Transform parent)
+        public static void MiniItx(Transform parent, bool open=true)
         {
             var p = new Part();
-            p.ItxOpenComputer();
+            p.ItxComputer(open);
             p.Save(parent, "Repka 5 Mini-ITX");
         }
 
@@ -569,46 +569,6 @@ namespace DeskPlanner
                 foreach(int d in new[]{250,261,272}) ItxPanel(8,10,d,d+1.5,27,35,ItxMetal);
             }
 
-            // Catmull-Rom centreline and parallel-transported cross-sections
-            // keep ribbon cables flat, without seams at bends.
-            void ItxWire(int paint,float radius,float thickness,params Vector3[] via)
-            {
-                const int perSegment=4, sides=8;
-                int count=(via.Length-1)*perSegment;
-                var points=new Vector3[count+1];
-                points[count]=via[via.Length-1];
-                for(int i=0;i<count;i++)
-                {
-                    int j=i/perSegment;
-                    float t=(i%perSegment)/(float)perSegment;
-                    Vector3 a=via[Math.Max(0,j-1)], b=via[j],c=via[j+1],e=via[Math.Min(j+2,via.Length-1)];
-                    points[i]=.5f*(2*b+(c-a)*t+(2*a-5*b+4*c-e)*t*t+(-a+3*b-3*c+e)*t*t*t);
-                }
-                Begin(0,0,0,paint);
-                Vector3 u=Vector3.forward;
-                for(int i=0;i<=count;i++)
-                {
-                    Vector3 t=(points[Math.Min(count,i+1)]-points[Math.Max(0,i-1)]).normalized;
-                    if(Mathf.Abs(Vector3.Dot(u,t))>.99f) u=Vector3.right;
-                    Vector3 v=Vector3.Cross(t,u).normalized;
-                    u=Vector3.Cross(v,t).normalized;
-                    int start=vertices.Count;
-                    for(int k=0;k<sides;k++)
-                    {
-                        float a=k*2*Mathf.PI/sides;
-                        Vector3 x=u*Mathf.Cos(a), y=v*Mathf.Sin(a);
-                        Vertex(points[i]+.001f*(x*radius+y*thickness),(x*thickness+y*radius).normalized);
-                    }
-                    if(i==0) continue;
-                    for(int k=0;k<sides;k++)
-                    {
-                        int a=start+k, b=start+(k+1)%sides;
-                        Triangle(a-sides,b-sides,a);
-                        Triangle(a,b-sides,b);
-                    }
-                }
-            }
-
             void ItxHarness()
             {
                 // DC rail harness, run under the bridge and through the openings.
@@ -618,61 +578,118 @@ namespace DeskPlanner
                 for(int i=0;i<7;i++)
                 {
                     double x=129+i*6.6;
-                    ItxWire(insulation[i],1.45f,1.45f,
+                    Cable(insulation[i],1.45f,1.45f,
                         P(x,23,24),P(x+1.5,23,30),P(156+i*3.1,28,34+i*.52),
                         P(177,31+i*1.35,34+i*.45),P(196,33+i*1.35,32+i*.45));
-                    ItxWire(insulation[(i+2)%7],1.44f,1.44f,
+                    Cable(insulation[(i+2)%7],1.44f,1.44f,
                         P(x,28,24),P(x+1.8,28,30),P(158+i*3,32,31+i*.6),
                         P(177,34+i*1.35,30+i*.48),P(196,34+i*1.35,29+i*.48));
-                    ItxWire(insulation[(i+1)%7],1.4f,1.4f,
+                    Cable(insulation[(i+1)%7],1.4f,1.4f,
                         P(163,244,27+i*3),P(171,239,29+i*2.8),P(181,235+i*2,35+i*1.4),
                         P(186,239+i*2,40+i*1.6),P(197,235+i*2,42+i*1.6));
                 }
-                ItxWire(0x282E37,8.2f,6.6f,P(173,35,34),P(178,36,34),P(181,36,34));
-                ItxWire(ItxDark,8.8f,7.8f,P(180,240,41),P(183,242,42),P(185,243,43));
-                ItxWire(ItxSocket,8.6f,7.4f,P(186,37,33),P(212,40,31),P(230,107,21),
+                Cable(0x282E37,8.2f,6.6f,P(173,35,34),P(178,36,34),P(181,36,34));
+                Cable(ItxDark,8.8f,7.8f,P(180,240,41),P(183,242,42),P(185,243,43));
+                Cable(ItxSocket,8.6f,7.4f,P(186,37,33),P(212,40,31),P(230,107,21),
                         P(222,208,19),P(215,237,36),P(192,241,47));
                 for (int i=0;i<4;i++)
                 {
                     int tint=insulation[(2*i+1)%7];
-                    ItxWire(tint,1.38f,1.38f,
+                    Cable(tint,1.38f,1.38f,
                         P(208+i*3,149,58),P(208+i*3,157,60+i*.6),
                         P(211+i*3,165,61+i*.52),P(211+i*3,173,60));
-                    ItxWire(tint,1.29f,1.29f,
+                    Cable(tint,1.29f,1.29f,
                         P(217+i*2,156,56),P(226+i*2,153,58+i),P(234+i*2,147,58+i),P(235+i*2,141,56));
                 }
                 // Signal cables, SATA and fan lead.
                 for (int i=0;i<2;i++)
                 {
                     double d=131+i*18;
-                    ItxWire(ItxDark,4.7f,1.8f,P(174,d,24),P(175,d,32),P(182,d+7,36),
+                    Cable(ItxDark,4.7f,1.8f,P(174,d,24),P(175,d,32),P(182,d+7,36),
                         P(189,d+11,34),P(212,d+16,31));
                 }
                 for(int i=0;i<3;i++)
-                    ItxWire(leads[i],.67f,.67f,P(129,43+i*1.4,28),P(143,41+i*1.4,33),
+                    Cable(leads[i],.67f,.67f,P(129,43+i*1.4,28),P(143,41+i*1.4,33),
                         P(150,47+i*1.4,31),P(154,53+i*1.5,19));
                 // Front-panel leads and three black cable ties.
                 for(int i=0;i<6;i++)
-                    ItxWire(i%2==0?0x2A313C:0x11161E,1.3f,1.3f,
+                    Cable(i%2==0?0x2A313C:0x11161E,1.3f,1.3f,
                         P(127+i*6,183,17),P(133+i*6,187,24),P(157+i*2.7,189,25+i),
                         P(176,189+i*2,27),P(194,197+i*2,26));
-                ItxWire(ItxDark,6,6,P(147,188,24),P(150,188,24),P(152,188,24));
-                ItxWire(ItxFrame,7,5.6f,P(166,191.5,27),P(170,192,27),P(173,192.5,27));
-                ItxWire(ItxDark,7,5,P(179,195,27),P(182,196,27),P(184,197,27));
+                Cable(ItxDark,6,6,P(147,188,24),P(150,188,24),P(152,188,24));
+                Cable(ItxFrame,7,5.6f,P(166,191.5,27),P(170,192,27),P(173,192.5,27));
+                Cable(ItxDark,7,5,P(179,195,27),P(182,196,27),P(184,197,27));
 
                 // Wide, striped grey ribbon to the auxiliary rear bracket.
                 for (int i=0;i<11;i++)
                 {
                     double d=130+i*1.4;
                     int stripe=i==0?0x9E4855:(i%2==0?0xACBFCB:0x8B9FAF);
-                    ItxWire(stripe,.88f,.72f,P(61,d,20),P(56,d,30),P(46,d,33),P(40+i*1.3,154,30),
+                    Cable(stripe,.88f,.72f,P(61,d,20),P(56,d,30),P(46,d,33),P(40+i*1.3,154,30),
                         P(39+i*1.3,183,26),P(37+i*1.3,211,21),P(28,212-i*1.2,17),P(14,206-i*1.15,16));
                 }
                 ItxPanel(37,54,190,192.8,22,27,ItxDark);
                 ItxPanel(15,26,191,217,9,23,ItxSocket);
             }
 
-            public void ItxOpenComputer()
+            void ItxCover()
+            {
+                // A removable steel side with real parallel slots cut across
+                // the CPU intake. The ribs have a narrow silver leading edge.
+                const int cover=0x323C46;
+                ItxPanel(10,277,1,16,78,79.8,cover);
+                ItxPanel(10,277,140,291,78,79.8,cover);
+                ItxPanel(10,37,16,140,78,79.8,cover);
+                ItxPanel(161,277,16,140,78,79.8,cover);
+                for(int i=0;i<31;i++)
+                {
+                    double d=16+i*4;
+                    double z=d+2-78;
+                    double half=Math.Sqrt(Math.Max(0,59*59-z*z));
+                    if (half==0) ItxPanel(37,161,d,d+4,78,79.8,cover);
+                    else
+                    {
+                        ItxPanel(37,99-half,d,d+4,78,79.8,cover);
+                        ItxPanel(99+half,161,d,d+4,78,79.8,cover);
+                        ItxPanel(99-half,99+half,d,d+1.9,78,79.8,cover);
+                        ItxPanel(99-half,99+half,d+1.4,d+1.9,79.8,79.96,ItxRail);
+                    }
+                }
+                // Separate air inlet above the power supply.
+                ItxPanel(34,151,234,267,79.8,79.84,ItxDark);
+                for (int i=0;i<27;i++)
+                    ItxPanel(35+4.3*i,37+4.3*i,234,267,79.84,79.98,cover);
+                ItxPanel(233,255,255,257,79.8,80,ItxMetal);
+                ItxPanel(256,262,255,257,79.8,80,Teal);
+                foreach(int x in new[]{18,269}) foreach (int d in new[]{10,282})
+                {
+                    ItxDisk(x-75,d-65,79.88,3.8,.18,ItxDark);
+                    ItxDisk(x-75,d-65,79.95,2.4,.09,ItxMetal);
+                    ItxPanel(x-1.6,x+1.6,d-.35,d+.35,79.97,80,ItxDark);
+                }
+            }
+
+            void ItxFront()
+            {
+                // Front fascia, status ring, two USB sockets and audio jack.
+                ItxPanel(308,309,6,37,9,71,0x29343F);
+                ItxJack(234.1,-43,40,9,.45,ItxDark,28);
+                ItxJack(234.4,-43,40,7.4,.45,Glow,28);
+                ItxJack(234.7,-43,40,5.9,.55,ItxFrame,28);
+                ItxPanel(309.92,310,19,23,39.6,40.4,ItxInk);
+                ItxPanel(307,308,46,49,26,54,Glow);
+                ItxPanel(308,309,253,283,8,71,ItxFrame);
+                foreach(int d in new[]{262,275})
+                {
+                    ItxPanel(309,309.5,d-4,d+4,28,44,ItxMetal);
+                    ItxPanel(309.5,309.7,d-3.4,d+3.4,28.6,43.4,ItxDark);
+                    ItxPanel(309.7,310,d-1.9,d-.3,30,42,0x5893C2);
+                }
+                ItxJack(234.3,203,57,4,.65,ItxMetal);
+                ItxJack(234.7,203,57,2.6,.5,ItxDark);
+            }
+
+            public void ItxComputer(bool open)
             {
                 ItxBoard();
                 // PCB origin (17,17) in a 310 x 300 mm case. Base stands on
@@ -682,7 +699,18 @@ namespace DeskPlanner
                 ItxCase();
                 ItxPower();
                 ItxBay();
-                ItxHarness();
+                if(open) ItxHarness();
+                else ItxCover();
+                ItxFront();
+
+                // Bake the standing pose into the triangles. The editable root
+                // is shared with the collider, placement and undo code.
+                for(int i=0;i<vertices.Count;i++)
+                {
+                    Vector3 p=vertices[i], n=normals[i];
+                    vertices[i]=new Vector3(.040f-p.y,p.z+.150f,-p.x);
+                    normals[i]=new Vector3(-n.y,n.z,-n.x);
+                }
             }
 
             void ItxBoard()

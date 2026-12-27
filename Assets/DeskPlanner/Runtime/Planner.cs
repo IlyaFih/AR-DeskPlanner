@@ -16,7 +16,7 @@ namespace DeskPlanner
         public PlannerUI UI;
         public Transform Table, Desk;
         public Transform[] Items;
-        public Layout Data { get; private set; } = new Layout();
+        public Layout Data { get; private set; } = Layout.NewPlan();
         public Result Validation { get; private set; }
         public int Selected { get; private set; }
         public int View { get; private set; }
@@ -25,8 +25,12 @@ namespace DeskPlanner
         public int Fps { get; private set; }
         public List<string> Names => book.plans.ConvertAll(entry=>entry.name);
         [Serializable] sealed class Entry { public string name; public Layout plan; }
-        [Serializable] sealed class Library { public List<Entry> plans = new List<Entry>(); }
-        Library book = new Library();
+        [Serializable] sealed class Library
+        {
+            public int caseFormat;
+            public List<Entry> plans = new List<Entry>();
+        }
+        readonly Library book = new Library { caseFormat=1 };
         const string SaveKey="DeskPlanner.v2.plans";
         readonly Color good=new Color(.01f,.75f,.59f), bad=new Color(1,.19f,.09f);
         readonly LineRenderer[] outlines=new LineRenderer[5+Layout.MaxExtras];
@@ -46,6 +50,7 @@ namespace DeskPlanner
         ScreenOrientation orientation;
         int fpsCount, lastSize, lastFinish=-1;
         int lastPcModel, lastVesa;
+        bool lastPcOpen;
         // A mounted computer and its display share one editable pose.
         int EditTarget => Selected==1 && Data.pcVesa!=0 ? 0 : Selected;
         float fpsTime;
@@ -133,12 +138,21 @@ namespace DeskPlanner
                     if(child.CompareTag("EditorOnly"))child.gameObject.SetActive(false);
             // The inspection camera can be behind a wall in the furnished studio.
             AR.room.layer=29;
-            Furniture.Build(Desk,Items,AR.room.transform,Data.size,Data.finish);
+#if UNITY_EDITOR
+            // The scripted monitor-clearance demonstration uses the reference tower.
+            if(UnityEditor.SessionState.GetBool("DeskPlanner.Recording",false) ||
+               UnityEditor.SessionState.GetBool("DeskPlanner.RecordingRoom",false)) Data=new Layout();
+#endif
+            Furniture.Build(Desk,Items,AR.room.transform,Data.size,Data.finish,Data.pcModel,Data.pcOpen);
+            lastPcModel=Data.pcModel;
+            lastPcOpen=Data.pcOpen;
+            SetCaseLayer();
             lastSize=Data.size;
             outlineMat=new Material(Resources.Load<Shader>("Markers"));
             for(int i=0;i<outlines.Length;i++)
             {
                 var outline=new GameObject("Footprint "+i).AddComponent<LineRenderer>();
+                outline.gameObject.layer=8;
                 outline.enabled=false;
                 outline.transform.SetParent(Table,false);
                 outline.sharedMaterial=outlineMat;
@@ -189,10 +203,30 @@ namespace DeskPlanner
                 var stored=JsonUtility.FromJson<Library>(PlayerPrefs.GetString(SaveKey));
                 if(stored?.plans==null)return;
                 foreach(var e in stored.plans)
-                    if(e?.plan!=null && e.plan.IsValid() && !string.IsNullOrWhiteSpace(e.name))book.plans.Add(e);
+                {
+                    if(e?.plan==null || string.IsNullOrWhiteSpace(e.name))continue;
+                    if(stored.caseFormat==0) MigrateCase(e.plan);
+                    if(e.plan.IsValid())book.plans.Add(e);
+                }
             }
             catch(ArgumentException) {Debug.LogWarning("Не удалось прочитать список расстановок.");}
         }
+        // 2.3.1 drew Mini-ITX on its right panel with the rear ports to the left.
+        // Match that exact pose before validating the legacy footprint.
+        public static void MigrateCase(Layout plan)
+        {
+            if(plan.pcModel!=2 || plan.items==null || plan.items.Length!=4 || plan.items[1]==null)return;
+            plan.pcOpen=true;
+            plan.pcFace=3;
+            plan.items[1].angle=Mathf.DeltaAngle(0,plan.items[1].angle-90);
+            if(plan.IsValid())return;
+            // A 2.3.0 bare board occupied less space. Try the narrow upright case
+            // if the previous space is too small for the new enclosure.
+            plan.pcFace=0;
+            plan.items[1].angle=Mathf.DeltaAngle(0,plan.items[1].angle+90);
+            if(!plan.IsValid() && plan.SetPcModel(1))plan.SetPcModel(2);
+        }
+
         public bool Save(string name)
         {
             name=(name??"").Trim();
@@ -218,7 +252,7 @@ namespace DeskPlanner
             Feedback(true);
             if(Items[1].gameObject.activeSelf)UI.Toast("Открыт план «"+name+"»");
         }
-        public void ResetPlan(){ Data=new Layout();deskOffset=Vector2.zero;Selected=0;Contours=false;SetView(0);CommitEdit(); }
+        public void ResetPlan(){ Data=Layout.NewPlan();deskOffset=Vector2.zero;Selected=0;Contours=false;SetView(0);CommitEdit(); }
         public void SetSize(int inches)
         {
             if(inches!=24&&inches!=27&&inches!=32)return;
@@ -373,9 +407,51 @@ namespace DeskPlanner
             return true;
         }
 
+        // Width/depth in Layout are the footprint after the supporting face
+        // changes. The model and collider keep their upright local axes.
+        public static Quaternion CaseRotation(int face)
+        {
+            switch(face)
+            {
+                case 1:return Quaternion.AngleAxis(180,Vector3.forward);
+                case 2:return Quaternion.AngleAxis(90,Vector3.forward);
+                case 3:return Quaternion.AngleAxis(-90,Vector3.forward);
+                case 4:return Quaternion.AngleAxis(-90,Vector3.right);
+                case 5:return Quaternion.AngleAxis(90,Vector3.right);
+                default:return Quaternion.identity;
+            }
+        }
+
+        public bool SetCase(int face,bool open)
+        {
+            if(Data.pcModel==1 || face<0 || face>5)return false;
+            if(Data.pcFace==face && Data.pcOpen==open)return true;
+            var next=Data.Copy();
+            next.pcFace=face;
+            next.pcOpen=open;
+            // Keep the existing centre and yaw whenever possible. A larger face
+            // may have to slide in from an edge, or turn on a shallow desk.
+            if(!next.pcOnFloor && face!=Data.pcFace)
+            {
+                InsetItem(next,1,float.PositiveInfinity);
+                if(next.Check(1).outside)
+                {
+                    next.items[1].angle=next.Mm(1,1)>next.Mm(4,1)?90:0;
+                    InsetItem(next,1,float.PositiveInfinity);
+                    if(next.Check(1).outside)
+                    {
+                        UI.Toast("Для этой грани мало места. Поставьте корпус на пол.");
+                        Feedback(false);return false;
+                    }
+                }
+            }
+            Data=next;Selected=1;UI.ClearNotice();CommitEdit();Feedback(Validation.ok);
+            return true;
+        }
+
         public void PlacePC(int mode)
         {
-            if(Data.pcModel!=0 || mode<0 || mode>4)return;
+            if(Data.pcModel==1 || mode<0 || mode>4)return;
             var old=Data.Copy();
             Selected=1;
             var pc=Data.items[1];
@@ -411,7 +487,7 @@ namespace DeskPlanner
         public void SetFinish(int index){Selected=4;Data.finish=Mathf.Clamp(index,0,2);ClickSound();CommitEdit();}
         public void SetView(int index)
         {
-            if(index==3 && (AR.Active || Selected!=1 || Data.pcModel==0))return;
+            if(index==3 && (AR.Active || Selected!=1))return;
             if(index==4 && (AR.Active || Data.pcVesa==0))return;
             View=index;radius=2.41f;zoom=1f;
             azimuth=index==1?-50f:index==2?0:-13f;
@@ -447,6 +523,10 @@ namespace DeskPlanner
                 if(!studioDirty || drag>=0 || twisting)return;
             }
             camera.cullingMask = View==4 || View==3 ? camera.cullingMask & ~(1<<29) : camera.cullingMask | (1<<29);
+            // Isolate the enclosure for inspection even under the desk. Keep
+            // the interactive collider on layer 8 and the UI camera unchanged.
+            bool inspectCase=View==3 && Data.pcModel!=1;
+            camera.cullingMask=inspectCase ? camera.cullingMask & ~(1<<8) : camera.cullingMask | (1<<8);
             if(View==3 || View==4)
             {
                 // In the studio only, frame the physical board without scaling it.
@@ -457,14 +537,15 @@ namespace DeskPlanner
                 bool rear=View==4;
                 var centre=rear?Items[0].TransformPoint(0,Data.MountedY-.035f,0):pc.TransformPoint(hit.center);
                 var rotation=Table.rotation*Quaternion.Euler(0,back?Data.items[0].angle:0,0)
-                    *Quaternion.Euler(rear?16:back?12:Data.pcModel==1?52:66,
-                                      rear?154:back?166:Data.pcModel==1?-27:18,0);
+                    *Quaternion.Euler(rear?16:back?12:inspectCase?(Data.pcFace==3?62:22):52,
+                                      rear?154:back?166:inspectCase?58:-27,0);
                 float diagonal=Mathf.Sqrt(hit.size.x*hit.size.x+hit.size.z*hit.size.z);
+                if(inspectCase)diagonal=Vector3.Scale(hit.size,pc.localScale).magnitude;
                 float distance=rear?1.12f:diagonal*2.35f;
                 camera.transform.SetPositionAndRotation(centre-rotation*Vector3.forward*distance,rotation);
                 float spanHeight=rear?Mathf.Max((Data.MountedY*2+.09f)/viewport.height,
                     (Data.Mm(0,0)*.001f+.10f)/(aspect*viewport.width))
-                    :diagonal*1.17f/Mathf.Min(viewport.height,aspect*viewport.width);
+                    :diagonal*(inspectCase?1.06f:1.17f)/Mathf.Min(viewport.height,aspect*viewport.width);
                 var planeSize=new Vector2(aspect,1f)*(spanHeight*camera.nearClipPlane/distance*zoom);
                 var corner=-Vector2.Scale(viewport.center,planeSize);
                 camera.projectionMatrix=Matrix4x4.Frustum(corner.x,corner.x+planeSize.x,
@@ -520,15 +601,23 @@ namespace DeskPlanner
             Destroy(part.gameObject);
             part=null;
         }
+        void SetCaseLayer()
+        {
+            if(Data.pcModel==1)return;
+            foreach(var r in Items[1].GetComponentsInChildren<MeshRenderer>(true))
+                if(!r.CompareTag("EditorOnly"))r.gameObject.layer=28;
+        }
+
         void SyncModels()
         {
-            if(lastPcModel!=Data.pcModel || lastVesa!=Data.pcVesa)
+            if(lastPcModel!=Data.pcModel || lastVesa!=Data.pcVesa || lastPcOpen!=Data.pcOpen)
             {
                 Furniture.Clear(Items[1]);
-                Furniture.BuildPC(Items[1],Data.pcModel,Data.pcVesa);
-                lastPcModel=Data.pcModel;lastVesa=Data.pcVesa;
+                Furniture.BuildPC(Items[1],Data.pcModel,Data.pcVesa,Data.pcOpen);
+                lastPcModel=Data.pcModel;lastVesa=Data.pcVesa;lastPcOpen=Data.pcOpen;
+                SetCaseLayer();
             }
-            if((View==3 && (Selected!=1 || Data.pcModel==0 || AR.Active)) ||
+            if((View==3 && (Selected!=1 || AR.Active)) ||
                 (View==4 && (Data.pcVesa==0 || AR.Active)))
             {
                 View=0;azimuth=-13f;elevation=23f;radius=2.41f;zoom=1f;Aim();
@@ -582,10 +671,10 @@ namespace DeskPlanner
             // independent footprint lines always stay in real-world metres.
             Desk.localScale=new Vector3(Data.Mm(4,0)/1200f,1,Data.Mm(4,1)/600f);
             Items[1].localScale=Data.pcModel==0
-                ? new Vector3(Data.Mm(1,0)/220f,Data.Mm(1,2)/450f,Data.Mm(1,1)/440f) : Vector3.one;
+                ? new Vector3(Data.CaseMm(0)/220f,Data.CaseMm(2)/450f,Data.CaseMm(1)/440f) : Vector3.one;
             var pcBox=Items[1].GetComponent<BoxCollider>();
             pcBox.size=Data.pcVesa!=0 ? new Vector3(Data.MountSide,Layout.MountDepth,Data.MountSide)
-                : Data.pcModel!=0 ? new Vector3(Data.Mm(1,0),Data.Mm(1,2),Data.Mm(1,1))*.001f
+                : Data.pcModel!=0 ? new Vector3(Data.CaseMm(0),Data.CaseMm(2),Data.CaseMm(1))*.001f
                 : new Vector3(.22f,.45f,.44f);
             pcBox.center=Vector3.up*(Data.pcVesa!=0?.005f:pcBox.size.y*.5f);
             outlines[1].widthMultiplier=Data.pcModel!=0?.0015f:.005f;
@@ -603,7 +692,13 @@ namespace DeskPlanner
                 var rot=Quaternion.Euler(0,p.angle,0);
                 if(mounted)rot*=Quaternion.AngleAxis(90,Vector3.right)*Quaternion.AngleAxis(180,Vector3.up);
                 var pos=new Vector3(p.x,y,p.z);
-                item.SetLocalPositionAndRotation(mounted?pos-rot*pcBox.center:pos,rot);
+                if(mounted) pos-=rot*pcBox.center;
+                else if(i==1 && Data.pcFace!=0)
+                {
+                    rot*=CaseRotation(Data.pcFace);
+                    pos+=Vector3.up*(Data.Mm(1,2)*.0005f)-rot*Vector3.up*(Data.CaseMm(2)*.0005f);
+                }
+                item.SetLocalPositionAndRotation(pos,rot);
                 bool error=(Validation.mask&(1<<i))!=0;
                 block.SetFloat("_Conflict",error?1:0);
                 foreach(var r in item.GetComponentsInChildren<MeshRenderer>(true))r.SetPropertyBlock(block);

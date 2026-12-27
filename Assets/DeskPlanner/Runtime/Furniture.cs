@@ -21,7 +21,8 @@ namespace DeskPlanner
         static readonly int[] Finishes = { 0xDEAC76, 0x825540, 0xD1DAD9 };
         static readonly int[] Samples = { 0x58A99C, 0xCD876B, 0x739CBF, 0xD2AD62, 0x9E8EBB, 0x93AE74 };
 
-        public static void Build(Transform desk, Transform[] items, Transform room, int size, int finish)
+        public static void Build(Transform desk, Transform[] items, Transform room, int size, int finish,
+                                 int pcModel=0, bool pcOpen=false)
         {
             if (items == null || items.Length != 4)
                 throw new ArgumentException("Expected monitor, computer, keyboard and mouse.", nameof(items));
@@ -29,7 +30,7 @@ namespace DeskPlanner
             Desk(desk);
             Finish(desk, finish);
             Monitor(items[0], size);
-            Computer(items[1]);
+            BuildPC(items[1],pcModel,0,pcOpen);
             Keyboard(items[2]);
             Mouse(items[3]);
             if (room != null) Studio(room);
@@ -256,6 +257,46 @@ namespace DeskPlanner
                 }
             }
 
+            // Catmull-Rom centreline and parallel-transported cross-sections
+            // keep ribbon cables flat, without seams at bends.
+            public void Cable(int paint,float radius,float thickness,params Vector3[] via)
+            {
+                const int perSegment=4, sides=8;
+                int count=(via.Length-1)*perSegment;
+                var points=new Vector3[count+1];
+                points[count]=via[via.Length-1];
+                for(int i=0;i<count;i++)
+                {
+                    int j=i/perSegment;
+                    float t=(i%perSegment)/(float)perSegment;
+                    Vector3 a=via[Math.Max(0,j-1)], b=via[j],c=via[j+1],e=via[Math.Min(j+2,via.Length-1)];
+                    points[i]=.5f*(2*b+(c-a)*t+(2*a-5*b+4*c-e)*t*t+(-a+3*b-3*c+e)*t*t*t);
+                }
+                Begin(0,0,0,paint);
+                Vector3 u=Vector3.forward;
+                for(int i=0;i<=count;i++)
+                {
+                    Vector3 t=(points[Math.Min(count,i+1)]-points[Math.Max(0,i-1)]).normalized;
+                    if(Mathf.Abs(Vector3.Dot(u,t))>.99f) u=Vector3.right;
+                    Vector3 v=Vector3.Cross(t,u).normalized;
+                    u=Vector3.Cross(v,t).normalized;
+                    int start=vertices.Count;
+                    for(int k=0;k<sides;k++)
+                    {
+                        float a=k*2*Mathf.PI/sides;
+                        Vector3 x=u*Mathf.Cos(a), y=v*Mathf.Sin(a);
+                        Vertex(points[i]+.001f*(x*radius+y*thickness),(x*thickness+y*radius).normalized);
+                    }
+                    if(i==0) continue;
+                    for(int k=0;k<sides;k++)
+                    {
+                        int a=start+k, b=start+(k+1)%sides;
+                        Triangle(a-sides,b-sides,a);
+                        Triangle(a,b-sides,b);
+                    }
+                }
+            }
+
             public Transform Save(Transform root, string name, bool studio = false, bool shadow = false)
             {
                 Shader surface = Resources.Load<Shader>("Surface");
@@ -444,15 +485,15 @@ namespace DeskPlanner
             rail.localScale = new Vector3(1,1,span);
         }
 
-        public static void BuildPC(Transform root, int model, int vesa=0)
+        public static void BuildPC(Transform root, int model, int vesa=0, bool open=false)
         {
             if (model == 1)
             {
                 RepkaPi(root);
                 if (vesa != 0) BoardMount(root, vesa);
             }
-            else if (model == 2) MiniItx(root);
-            else Computer(root);
+            else if (model == 2) MiniItx(root,open);
+            else Computer(root,open);
         }
 
         // Illustrative open adapter. In the PCB frame the display back is at y=-11 mm.
@@ -476,13 +517,12 @@ namespace DeskPlanner
             p.Save(root,"VESA "+pitch);
         }
 
-        static void Computer(Transform root)
+        static void Computer(Transform root, bool open)
         {
             var part = new Part();
             // Framed front panel with recessed turbines.
             foreach (double x in new double[] { -.082, .082 }) foreach (double z in new double[] { -.176, .176 })
                 part.Box(x, .012, z, .036, .024, .05, Black);
-            part.Box(0, .231, -.010, .20, .423, .419, Graphite);
             part.Box(0, .231, .201, .217, .423, .022, Black);
             foreach (double x in new double[] { -.101, .101 }) part.Box(x, .231, .214, .015, .422, .012, Graphite);
             foreach (double y in new double[] { .105, .232, .359 }) {
@@ -505,28 +545,184 @@ namespace DeskPlanner
             part.Cylinder(.056, .4495, .182, .011, .001, Glow, 20);
             part.Save(root, "Tower and intake");
 
-            // Left viewing window, cooling fan, memory and graphics card.
-            part.Box(-.101, .248, -.009, .004, .373, .385, 0x17252E);
-            part.Box(-.104, .282, -.065, .003, .257, .231, 0x263941);
-            part.SideDisk(-.106, .322, -.097, .064, .002, Glow, 32);
-            part.SideDisk(-.107, .322, -.097, .060, .002, Black, 32);
-            for (int i = 0; i<8; i++) {
-                double a = Math.PI*i/4;
-                part.Box(-.108, .322+.035*Math.Cos(a), -.097+.035*Math.Sin(a), .002, .039, .016, Steel, 0, a+.32);
+            // The component bay is hollow. Everything, including fasteners and
+            // feet, fits the 220 x 440 x 450 mm envelope in any orientation.
+            part.Box(0,.026,-.010,.22,.012,.416,Graphite);
+            part.Box(.105,.235,-.01,.010,.414,.416,Steel);
+            part.Box(0,.234,-.213,.215,.416,.008,Black);
+            part.Box(.091,.236,-.014,.005,.406,.384,0x151E26);
+            foreach (double d in new[]{-.203,.184})
+            {
+                part.Box(-.099,.234,d,.016,.42,.015,Graphite);
+                part.Box(-.105,.234,d,.005,.412,.005,Steel);
             }
-            part.SideDisk(-.109, .322, -.097, .019, .002, Graphite);
-            for (int i = 0; i<3; i++) part.Box(-.107, .324, .008+i*.018, .006, .116, .009, Glow);
-            part.Box(-.106, .184, -.038, .006, .046, .289, Steel);
-            part.Box(-.109, .185, -.04, .002, .007, .244, Glow);
-            part.Box(-.106, .067, -.01, .007, .092, .408, Graphite);
-            foreach (int sign in Sides) {
-                part.Box(-.106, .236, sign*.204-.005, .008, .421, .021, Black);
-                foreach (double y in new double[] { .044, .418 }) part.SideDisk(-.109, y, sign*.203-.005, .004, .002, Silver, 12);
+            foreach (double h in new[]{.037,.432})
+                part.Box(-.098,h,-.009,.018,.02,.401,Graphite);
+            for (int i=0;i<8;i++) part.Box(.1095,.158+.025*i,.151,.001,.012,.044,Black);
+
+            // Rear PSU grille, mainboard sockets, expansion slots, exhaust.
+            part.Box(-.012,.075,-.217,.164,.078,.002,Steel);
+            part.Box(.046,.075,-.218,.031,.024,.002,Black);
+            for(int i=0;i<10;i++)
+                part.Box(-.038,.047+.0065*i,-.218,.094,.003,.002,Black);
+            for(int i=0;i<5;i++)
+            {
+                part.Box(-.006,.136+i*.018,-.217,.145,.015,.003,Steel);
+                for(int j=0;j<4;j++) part.Box(-.057+j*.033,.136+i*.018,-.219,.025,.006,.001,Black);
             }
-            part.Box(.1045, .229, -.009, .010, .419, .413, Steel);
-            for (int i = 0; i<8; i++) part.Box(.1095, .158+.025*i, .151, .001, .012, .044, Black);
-            part.Save(root, "Window and internal components");
-            Part.Shadow(root, .22, .44);
+            part.Box(.062,.33,-.217,.048,.161,.003,Silver);
+            for(int i=0;i<6;i++) foreach(int side in Sides)
+                part.Box(.062+.01*side,.27+i*.024,-.219,.012,.017,.002,i==3?0x306C9A:Black);
+            part.FrontDisk(-.034,.336,-.217,.061,.003,Steel);
+            part.FrontDisk(-.034,.336,-.219,.057,.001,Black);
+            for(int k=-5;k<=5;k++)
+                part.Box(-.034,.336+k*.010,-.2195,2*Math.Sqrt(.00325-k*k*.0001),.003,.001,Graphite);
+
+            // All three intake fans have visible rear housings.
+            foreach (double y in new[]{.105,.232,.359})
+            {
+                part.Box(0,y,.178,.13,.125,.024,0x18232A);
+                part.FrontDisk(0,y,.165,.058,.003,Steel,24);
+                part.FrontDisk(0,y,.163,.053,.002,Black,24);
+                for(int i=0;i<4;i++) part.Box(0,y,.161,.112,.005,.003,Graphite,0,0,i*Math.PI/4);
+                part.FrontDisk(0,y,.158,.018,.004,Graphite,16);
+            }
+            if (open) TowerInside(part);
+            else TowerCover(part);
+            part.Save(root,open?"Open tower":"Tower with side cover");
+        }
+
+        static void TowerCover(Part p)
+        {
+            // Detachable, powder-coated side. Two louvred intakes sit in a
+            // shallow recess with a small matching accent by the finger pull.
+            p.Box(-.107,.232,-.009,.004,.415,.405,0x30404C);
+            p.Box(-.109,.265,-.04,.0007,.251,.250,0x16212A);
+            for (int i=0;i<28;i++)
+            {
+                double d=-.157+i*.0087;
+                p.Box(-.1095,.265,d,.0009,.247,.0042,0x465864);
+            }
+            p.Box(-.1097,.265,-.04,.0006,.009,.25,0x30404C);
+            p.Box(-.1094,.092,.127,.0008,.007,.063,Glow);
+            p.Box(-.1094,.068,.134,.0008,.007,.049,Steel);
+            p.Box(-.1094,.223,-.19,.0009,.068,.011,Black);
+            foreach(double d in new[]{-.197,.18}) foreach(double h in new[]{.042,.424})
+            {
+                p.SideDisk(-.1095,h,d,.005,.001,Silver,12);
+                p.Box(-.10995,h,d,.0001,.001,.006,Black,0,.65);
+            }
+        }
+
+        static void TowerInside(Part p)
+        {
+            const int iron=0x5C6C77, graphite=0x1C2832, pcb=0x173331;
+            // Mainboard, stand-offs, VRM cooling and populated controllers.
+            p.Box(.076,.271,-.061,.005,.30,.264,pcb);
+            p.Box(.062,.326,-.19,.039,.159,.036,iron);
+            for(int i=0;i<6;i++) p.Box(.041,.264+i*.024,-.19,.006,.015,.03,Steel);
+            foreach(double h in new[]{.132,.239,.411}) foreach(double d in new[]{-.183,-.028,.062})
+            {
+                p.SideDisk(.082,h,d,.005,.012,0xCC985D,6);
+                p.SideDisk(.072,h,d,.004,.004,Silver,12);
+                p.Box(.0699,h,d,.0004,.005,.001,Black);
+                p.Box(.0699,h,d,.0004,.001,.005,Black);
+            }
+            p.Box(.059,.394,-.085,.032,.029,.123,Graphite);
+            for(int i=0;i<14;i++) p.Box(.04,.394,-.142+i*.0087,.008,.027,.003,iron);
+            for (int i=0;i<8;i++)
+            {
+                double d=-.151+i*.024;
+                p.Box(.069,.232,d,.009,.013,.018,Black);
+                p.SideDisk(.065,.252,d,.005,.017,iron,10);
+                p.SideDisk(.056,.252,d,.0045,.001,Silver,10);
+                p.Box(.073,.242,d,.001,.0014,.014,0xA88955);
+            }
+            p.SideDisk(.069,.141,.029,.011,.01,Silver,20);
+            p.Box(.062,.14,.029,.004,.002,.013,Steel);
+            p.Box(.062,.14,.029,.004,.013,.002,Steel);
+            for(int i=0;i<2;i++) p.Box(.063,.127+i*.015,-.09,.02,.007,.112,Black);
+            for(int i=0;i<4;i++)
+            {
+                double d=-.002+.016*i;
+                p.Box(.066,.325,d,.017,.145,.011,Black);
+                p.Box(.047,.325,d,.032,.137,.007,iron);
+                p.Box(.030,.325,d,.006,.126,.005,i%2==0?Glow:Teal);
+                foreach(int side in Sides) p.Box(.055,.325+side*.07,d,.016,.011,.011,Silver);
+            }
+            // Copper CPU heat pipes and stacked fins under an axial fan.
+            p.Box(.058,.318,-.092,.032,.074,.074,Silver);
+            for(int i=0;i<4;i++)
+            {
+                double d=-.122+i*.020;
+                p.SideDisk(.017,.337,d,.004,.1,0xCE8851,10);
+                p.SideDisk(.017,.299,d,.004,.1,0xCE8851,10);
+            }
+            for(int i=0;i<18;i++) p.Box(.045-i*.0033,.318,-.092,.0016,.114,.118,iron);
+            p.Box(-.023,.318,-.092,.019,.126,.126,graphite);
+            p.SideDisk(-.033,.318,-.092,.060,.003,Glow,36);
+            p.SideDisk(-.035,.318,-.092,.056,.003,Black,36);
+            for(int i=0;i<9;i++)
+            {
+                double a=i*Math.PI*2/9;
+                p.Box(-.04,.318+.034*Math.Cos(a),-.092+.034*Math.Sin(a),
+                      .007,.041,.018,iron,0,a+.36);
+            }
+            p.SideDisk(-.045,.318,-.092,.018,.012,Graphite,24);
+            p.SideDisk(-.052,.318,-.092,.012,.002,Steel,24);
+            foreach(int i in Sides) foreach(int j in Sides)
+                p.SideDisk(-.033,.318+.057*i,-.092+.057*j,.003,.004,Silver,10);
+
+            // Full-length graphics card. The near edge shows the heatsink,
+            // shroud and power rail. The two fans face the lower air plenum.
+            p.Box(0,.19,-.036,.145,.048,.335,Black);
+            p.Box(-.004,.215,-.036,.148,.004,.329,iron);
+            for(int i=0;i<5;i++)
+                p.Box(-.004,.217,-.161+i*.065,.115,.002,.004,Steel,.15);
+            for(int i=0;i<32;i++)
+                p.Box(-.074,.190,-.188+i*.0098,.007,.028,.004,iron);
+            p.Box(-.079,.208,-.036,.005,.013,.325,Graphite);
+            p.Box(-.082,.208,-.043,.002,.004,.267,Glow);
+            p.Box(-.079,.172,-.036,.006,.012,.325,Steel);
+            p.Box(-.081,.19,.069,.004,.047,.044,Graphite);
+            for(int i=0;i<3;i++) p.Box(-.084,.19,.057+i*.012,.002,.03,.004,Silver,0,.3);
+            foreach(double d in new[]{-.114,.037})
+            {
+                p.Cylinder(-.005,.164,d,.062,.005,Steel,32);
+                p.Cylinder(-.005,.161,d,.059,.003,Black,32);
+                for(int i=0;i<8;i++)
+                {
+                    double a=i*Math.PI/4;
+                    p.Box(-.005+.035*Math.Cos(a),.158,d+.035*Math.Sin(a),
+                        .041,.004,.016,iron,-a-.39);
+                }
+                p.Cylinder(-.005,.157,d,.019,.005,Graphite,20);
+            }
+
+            // PSU shroud, vents and front cabling channel.
+            p.Box(-.004,.074,-.105,.172,.084,.2,graphite);
+            p.Box(-.005,.117,-.105,.17,.003,.196,Steel);
+            p.Box(-.091,.074,-.105,.003,.059,.155,iron);
+            p.Box(-.093,.074,-.105,.002,.055,.15,Black);
+            for(int i=0;i<17;i++) p.Box(-.094,.074,-.172+i*.008,.002,.043,.003,Steel);
+            p.Box(-.096,.074,-.105,.003,.023,.072,graphite);
+            p.Box(-.098,.074,-.105,.002,.003,.046,Glow);
+            for(int i=0;i<13;i++) p.Box(-.004,.119,-.164+i*.01,.113,.002,.004,Black);
+            p.Box(.062,.292,.112,.031,.238,.049,Graphite);
+            foreach (double h in new[]{.233,.302,.371})
+                p.Box(.045,h,.112,.005,.036,.023,Black);
+            // Sleeved leads run behind the GPU, with a shorter drop to the PSU.
+            for(int i=0;i<6;i++)
+            {
+                float y=.282f+i*.006f, x=-.048f+i*.006f;
+                p.Cable(i==1||i==4?Teal:graphite,3,3,
+                    new Vector3(.066f,y,-.066f),new Vector3(.026f,y,-.077f),
+                    new Vector3(.019f,y,-.100f),new Vector3(.06f,y,-.112f));
+                p.Cable(i==1||i==4?Teal:Black,3,3,
+                    new Vector3(x,.183f,-.127f),new Vector3(x,.169f,-.145f),
+                    new Vector3(x,.096f,-.126f),new Vector3(x,.064f,-.07f),
+                    new Vector3(x,.064f,.012f));
+            }
         }
 
         static void Keyboard(Transform root)

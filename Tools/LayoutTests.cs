@@ -449,7 +449,7 @@ static class LayoutTests
             Expect(l.SetVesa(100) && l.SetPcModel(1) && l.pcVesa==100,"repeated selection detached plate");
             Layout c=l.Copy();
             Expect(c.SetPcModel(2) && c.PcName=="Repka 5 Mini-ITX" && c.pcVesa==0,"switch to Mini-ITX");
-            Expect(c.Mm(1,0)==310 && c.Mm(1,1)==300 && c.Mm(1,2)==80,"Mini-ITX open case");
+            Expect(c.Mm(1,0)==80 && c.Mm(1,1)==310 && c.Mm(1,2)==300 && c.pcOpen,"upright Mini-ITX");
             Expect(!c.SetDimensions(1,220,440,450) && !c.SetVesa(75),"editable or mounted Mini-ITX");
             Verify(c,0,false);
             Expect(c.items[1].x==.54f && c.items[1].z==.03f && c.items[1].angle==12,"lost pose");
@@ -457,45 +457,115 @@ static class LayoutTests
             Expect(c.Mm(1,0)==182 && c.Mm(1,1)==367 && c.Mm(1,2)==399,"lost tower size");
             Expect(l.pcModel==1 && l.pcVesa==100,"shared state");
         });
-        Test("open Mini-ITX fits on the desk after every PC variant and returns to a tower", l => {
+        Test("fresh plans start with an open, upright Mini-ITX on the right", l => {
+            Layout c=Layout.NewPlan();
+            Expect(c.pcModel==2 && c.pcOpen && c.pcFace==0 && !c.pcOnFloor && c.pcVesa==0 &&
+                c.items[1].x>0,"new plan defaults");
+            Verify(c,0,false);
+            Gap(c,13);
+            for(int face=0; face<6; face++)
+            {
+                c.pcFace=face;
+                foreach(bool open in new[]{true,false})
+                {
+                    c.pcOpen=open;
+                    Verify(c,0,false);
+                    Expect(c.EdgeCm(1)>0 && c.ClearanceCm(1,3)>0,"no clearance at face "+face);
+                    Layout copy=c.Copy();
+                    Expect(copy.pcFace==face && copy.pcOpen==open && copy.pcModel==2,"copy lost orientation");
+                }
+            }
+            Expect(Layout.NewPlan().pcFace==0 && Layout.NewPlan().pcOpen && l.pcModel==0,"shared defaults");
+        });
+        Test("case dimensions stay upright while collision boxes follow all six support faces", l => {
+            foreach(int model in new[]{0,2})
+            {
+                l.SetPcModel(model);
+                int w=model==0?207:80, d=model==0?427:310, h=model==0?473:300;
+                int[,] rows={{w,d,h},{w,d,h},{h,d,w},{h,d,w},{w,h,d},{w,h,d}};
+                for(int face=0; face<6; face++)
+                {
+                    l.pcFace=face;
+                    l.pcOpen=face%2!=0;
+                    if(model==0) Expect(l.SetDimensions(1,w,d,h),"resize on a side");
+                    for(int axis=0; axis<3; axis++)
+                    {
+                        Expect(l.CaseMm(axis)==rows[0,axis],"nominal size changed");
+                        Expect(l.Mm(1,axis)==rows[face,axis],"wrong axis swap");
+                    }
+                    Expect(l.SetPcModel(model) && l.pcFace==face && l.pcOpen==(face%2!=0),"reselect changed case");
+                }
+            }
+            Expect(l.SetPcModel(1) && !l.pcOpen && l.pcFace==0,"Pi inherited open case");
+            Expect(l.SetPcModel(2) && l.pcOpen && l.pcFace==0,"Mini not open and vertical");
+            l.pcFace=3;
+            Expect(l.SetPcModel(0) && !l.pcOpen && l.pcFace==0 && l.Mm(1,0)==207,"tower reset");
+        });
+        Test("Mini-ITX fits after switching between PC variants and returns to a tower", l => {
             foreach(int start in new[]{0,1,2,3})
             {
                 Layout c=l.Copy();
                 if(start==1) { c.pcOnFloor=true; c.items[1]=new ItemPose(-1.3f,.6f,37); }
                 if(start>=2) c.SetPcModel(1);
                 if(start==3) c.SetVesa(100);
-                Expect(c.SetPcModel(2) && !c.pcOnFloor && c.pcVesa==0,"Mini-ITX must be on desk");
+                Expect(c.SetPcModel(2) && c.pcOnFloor==(start==1) && c.pcVesa==0,"wrong supporting surface");
                 Verify(c,0,false);
-                Near(c.EdgeCm(1),3);
+                if(start==1) Expect(float.IsPositiveInfinity(c.EdgeCm(1)) && c.items[1].angle==37,"floor pose lost");
+                else Near(c.EdgeCm(1),10);
                 Expect(c.ClearanceCm(1,3)>0 && c.ClearanceCm(1,2)>0,"blocked input devices");
                 Expect(c.SetPcModel(0),"back to tower");
                 Verify(c,0,false);
             }
         });
-        Test("open Mini-ITX can keep a valid manual pose or move away from the mouse", l => {
+        Test("Mini-ITX keeps a valid manual pose and tracks mouse clearance on each side", l => {
             l.SetPcModel(1);
-            l.items[1]=new ItemPose(-.38f,.12f,90);
+            l.items[1]=new ItemPose(-.44f,.12f,90);
             l.SetPcModel(2);
             Verify(l,0,false);
-            Expect(l.items[1].x==-.38f && l.items[1].z==.12f && l.items[1].angle==90,"manual pose changed");
+            Expect(l.items[1].x==-.44f && l.items[1].z==.12f && l.items[1].angle==90,"manual pose changed");
             l.SetPcModel(1);
             l.items[1]=new ItemPose(.4f,0);
             Verify(l,0,false);
             l.SetPcModel(2);
             Verify(l,0,false);
-            Expect(l.ClearanceCm(1,3)>0,"new case obstructs mouse");
-            l.items[1]=new ItemPose(.4f,0);
+            Near(l.ClearanceCm(1,3),1);
+            l.pcFace=2;
             Verify(l,10,false,"Зона мыши и Repka 5 Mini-ITX");
         });
-        Test("floor to board finds free space on the desk", l => {
+        Test("floor cases track the supporting face, yaw and feet on either side", l => {
+            l.pcOnFloor=true;
+            foreach(int sign in new[]{-1,1})
+            {
+                l.items[1]=new ItemPose(sign*.32f,0);
+                Expect(l.SetPcModel(2) && l.pcOnFloor,"Mini lost floor");
+                Verify(l,0,false);
+                Near(l.LegCm(sign),10);
+                Expect(float.IsPositiveInfinity(l.ClearanceCm(0,1)) && float.IsPositiveInfinity(l.EdgeCm(1)),
+                       "floor case collides with desktop");
+                l.pcFace=3;
+                Near(l.LegCm(sign),-1);
+                Verify(l,18,false,"Mini-ITX и ножка");
+                l.items[1].angle=90;
+                Near(l.LegCm(sign),-1.5);
+                l.pcFace=4;
+                Near(l.LegCm(sign),-1);
+                l.items[1].angle=0;
+                Near(l.LegCm(sign),10);
+                Expect(l.SetPcModel(0) && l.pcOnFloor && l.pcFace==0,"tower lost floor");
+                Verify(l,0,false);
+                Near(l.LegCm(sign),3);
+            }
+        });
+        Test("floor case to Pi finds free space on the desk", l => {
             l.pcOnFloor=true;
             l.items[1]=new ItemPose(1.5f,-.2f,71);
             int id=l.AddExtra("Книга",220,220,30);
             l.Pose(id).x=.47f; l.Pose(id).z=0;
-            foreach(int model in new[]{1,2})
+            foreach(int model in new[]{0,2})
             {
                 Layout c=l.Copy();
-                Expect(c.SetPcModel(model) && !c.pcOnFloor,"board remained on floor");
+                c.SetPcModel(model);
+                Expect(c.SetPcModel(1) && !c.pcOnFloor,"board remained on floor");
                 Verify(c,0,false);
                 Expect(c.EdgeCm(1)>=0 && c.ClearanceCm(1,id)>=0,"bad placement");
             }
@@ -511,12 +581,16 @@ static class LayoutTests
             Near(l.EdgeCm(1),1.55);
             l.SetPcModel(2);
             Verify(l,0,false);
+            l.pcFace=2;
             l.items[1]=new ItemPose(.5555f,.1f,90);
             Verify(l,2,true,"Mini-ITX");
-            Near(l.EdgeCm(1),-10.55);
-            l.items[1]=new ItemPose(.305f,.12f);
+            Near(l.EdgeCm(1),-11.05);
+            l.items[1]=new ItemPose(.30f,.12f);
             Verify(l,0,false);
             Gap(l,3);
+            l.pcFace=0;
+            Verify(l,3,false,"Mini-ITX");
+            l.pcFace=3;
             l.items[1].x=.20f;
             Verify(l,3,false,"Mini-ITX");
             l.SetPcModel(1);
@@ -612,12 +686,18 @@ static class LayoutTests
         });
         Test("invalid PC variants cannot be selected, loaded or hidden in a saved board", l => {
             Expect(!l.SetPcModel(-1) && !l.SetPcModel(3) && l.pcModel==0,"invalid model");
+            foreach(int face in new[]{-1,6,int.MaxValue})
+            {
+                var invalid=Layout.NewPlan();
+                invalid.pcFace=face;
+                Expect(!invalid.IsValid() && !invalid.Copy().IsValid(),"invalid face accepted");
+            }
             l.SetPcModel(1);
             l.SetVesa(75);
             Expect(!l.SetVesa(90) && l.pcVesa==75,"invalid VESA pitch");
             Action<Layout>[] edits = {
                 x=>x.pcModel=-1, x=>x.pcModel=3, x=>x.pcModel=0, x=>x.pcModel=2,
-                x=>x.pcOnFloor=true, x=>x.pcVesa=-75, x=>x.pcVesa=120,
+                x=>x.pcOnFloor=true, x=>x.pcVesa=-75, x=>x.pcVesa=120, x=>x.pcOpen=true, x=>x.pcFace=1,
                 x=>x.pcHeightMm=1, x=>x.pcWidthMm=351, x=>x.pcDepthMm=-1,
                 x=>x.items[1].angle=float.NaN
             };

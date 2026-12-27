@@ -211,10 +211,109 @@ namespace DeskPlanner.Editor
             Vector3 scale=Vector3.Scale(collider.size,item.localScale)*1000;
             Verify(collider.enabled && Vector3.Distance(scale,expected)<.5f,name+" collider XYZ mm "+scale.ToString("F3"));
             Verify(item.GetComponentsInChildren<MeshRenderer>().Any(r=>r.enabled && r.bounds.size.x>.01f),name+" visible mesh");
-            Verify(!GameObject.Find("Finish") && !GameObject.Find("Sizes") && !Shows("Разместить ПК") &&
-                !Shows("Размеры") && Shows("Модель ПК") && Shows("Зазоры"),name+" board controls only");
+            Verify(!GameObject.Find("Finish") && !GameObject.Find("Sizes") &&
+                Shows("Разместить ПК")== (model!=1) && Shows("Корпус")== (model!=1) &&
+                !Shows("Размеры") && Shows("Модель ПК") && Shows("Зазоры") && Shows("Крупный план"),name+" PC controls");
             Verify((Find("Крепление")!=null)==(model==1),name+" VESA availability");
+            Verify(p.Data.pcFace==0 && p.Data.pcOpen==(model==2),name+" default face and lid");
             Roundtrip(name);
+        }
+
+        static readonly string[] Faces = {"Дно","Верх","Левая","Правая","Передняя","Задняя"};
+        static readonly Vector3[] Down = {Vector3.down,Vector3.up,Vector3.left,Vector3.right,Vector3.back,Vector3.forward};
+        static readonly Vector3 MiniSize = new Vector3(80,300,310);
+        static readonly Vector3 TowerSize = new Vector3(220,450,440);
+
+        static int VisibleVertices() => p.Items[1].GetComponentsInChildren<MeshFilter>()
+            .Where(m=>m.name!="Contact shadow" && m.GetComponent<MeshRenderer>().enabled)
+            .Sum(m=>m.sharedMesh.vertexCount);
+
+        static void Pose(int model,int face,bool open,bool floor)
+        {
+            var data=p.Data;
+            var item=p.Items[1];
+            var box=item.GetComponent<BoxCollider>();
+            var upright=model==2?MiniSize:TowerSize;
+            var label=data.PcName+" "+Faces[face]+(open?" open":" closed")+(floor?" floor":" desk");
+            Verify(!p.UI.Modal && p.Validation.ok && data.pcModel==model && data.pcFace==face &&
+                data.pcOpen==open && data.pcOnFloor==floor && data.pcVesa==0,label+" state");
+            Verify(box.enabled && Vector3.Distance(Vector3.Scale(box.size,item.localScale)*1000,upright)<.5f,
+                label+" unrotated box size");
+            Verify(Vector3.Dot(item.localRotation*Down[face],Vector3.down)>.9999f,label+" supporting face");
+            var expected=face<2?upright:face<4?new Vector3(upright.y,upright.x,upright.z)
+                :new Vector3(upright.x,upright.z,upright.y);
+            var physical=new Vector3(data.Mm(1,0),data.Mm(1,2),data.Mm(1,1));
+            Verify(Vector3.Distance(physical,expected)<.5f,label+" layout dimensions");
+            var pose=data.items[1];
+            var center=new Vector3(pose.x,(floor?-.75f:0)+expected.y*.0005f,pose.z);
+            var local=p.Table.worldToLocalMatrix*item.localToWorldMatrix;
+            Verify(Vector3.Distance(local.MultiplyPoint3x4(box.center),center)<.0005f,label+" contact height and centre");
+            var aligned=Matrix4x4.Rotate(Quaternion.Euler(0,-pose.angle,0))*local;
+            var envelope=new Bounds(aligned.MultiplyPoint3x4(box.center),Vector3.zero);
+            for(int j=0;j<8;j++)
+            {
+                var sign=new Vector3((j&1)==0?-1:1,(j&2)==0?-1:1,(j&4)==0?-1:1);
+                envelope.Encapsulate(aligned.MultiplyPoint3x4(box.center+Vector3.Scale(box.size,sign)*.5f));
+            }
+            Verify(Vector3.Distance(envelope.size*1000,expected)<.5f,label+" rotated dimensions");
+            Roundtrip(label);
+        }
+
+        static IEnumerator CaseChecks(int model)
+        {
+            bool mini=model==2, wasOpen=mini;
+            string prefix=mini?"mini":"tower";
+            Pose(model,0,wasOpen,false);
+            int before=VisibleVertices();
+            var initial=JsonUtility.ToJson(p.Data);
+            Click("Корпус"); yield return null;
+            Verify(Faces.All(Shows) && Shows("Открыт") && Shows("Закрыт"),prefix+" six sides and two lid states");
+            Click(wasOpen?"Закрыт":"Открыт"); yield return null;
+            Verify(initial==JsonUtility.ToJson(p.Data) && VisibleVertices()==before,prefix+" preview isolated");
+            Snap(prefix+"-case-dialog");
+            Click("Применить"); yield return null; yield return null;
+            Pose(model,0,!wasOpen,false);
+            int after=VisibleVertices();
+            Verify(before>0 && after>0 && before!=after,prefix+" panel mesh changes "+before+" -> "+after);
+            var changed=JsonUtility.ToJson(p.Data);
+            Click("Отменить"); yield return null;
+            Verify(initial==JsonUtility.ToJson(p.Data) && VisibleVertices()==before,prefix+" undo panel mesh");
+            Click("Повторить"); yield return null;
+            Verify(changed==JsonUtility.ToJson(p.Data) && VisibleVertices()==after,prefix+" redo panel mesh");
+            Click("Крупный план"); yield return null; yield return null;
+            Snap(mini?"mini-closed":"tower-open");
+            Click("Весь стол"); yield return null;
+            Click("Разместить ПК"); yield return null;
+            Verify(Shows("Размеры")==(!mini),prefix+" tower-only dimension editor");
+            Click(mini?"Рядом слева":"Рядом справа"); yield return null;
+            p.Nudge(mini?-12:12,0); yield return null;
+            Pose(model,0,!wasOpen,true);
+            for(int i=1;i<=6;i++)
+            {
+                int face=i%6;
+                var previous=JsonUtility.ToJson(p.Data);
+                Click("Корпус"); yield return null;
+                Click(Faces[face]); yield return null;
+                Verify(previous==JsonUtility.ToJson(p.Data),prefix+" pending face "+face);
+                Click("Применить"); yield return null; yield return null;
+                Pose(model,face,!wasOpen,true);
+                if(face==2)
+                {
+                    var tilted=JsonUtility.ToJson(p.Data);
+                    Click("Отменить"); yield return null;
+                    Verify(JsonUtility.ToJson(p.Data)==previous,prefix+" undo orientation");
+                    Pose(model,1,!wasOpen,true);
+                    Click("Повторить"); yield return null;
+                    Verify(JsonUtility.ToJson(p.Data)==tilted,prefix+" redo orientation");
+                    Pose(model,2,!wasOpen,true);
+                    p.UI.ClearNotice();
+                    Snap(prefix+"-side-floor");
+                }
+            }
+            Click("Разместить ПК"); yield return null;
+            Click("На стол"); yield return null; yield return null;
+            Pose(model,0,!wasOpen,false);
+            Snap(prefix+"-returned");
         }
 
         static void Roundtrip(string name)
@@ -247,6 +346,21 @@ namespace DeskPlanner.Editor
         {
             yield return null; yield return null;
             if(p.AR.Active) throw new InvalidOperationException("Expected studio-only startup");
+            var saved=new Layout { pcModel=2 };
+            saved.items[1]=new ItemPose(.415f,.12f,0);
+            Planner.MigrateCase(saved);
+            Verify(saved.IsValid() && saved.pcFace==3 && saved.pcOpen &&
+                Mathf.Abs(saved.items[1].angle+90)<.01f && saved.Mm(1,0)==300 && saved.Mm(1,1)==310,
+                "previous horizontal Mini retains orientation and footprint");
+            var legacyTower=new Layout();
+            string legacy=JsonUtility.ToJson(legacyTower);
+            Planner.MigrateCase(legacyTower);
+            Verify(legacy==JsonUtility.ToJson(legacyTower),"legacy tower unchanged");
+            var small=new Layout { pcModel=2 };
+            small.items[1]=new ItemPose(.50f,0);
+            Planner.MigrateCase(small);
+            Verify(small.IsValid() && small.pcModel==2 && small.pcFace==0,
+                "former bare board switches to upright case when short of space");
             int plans=p.Names.Count;
             cam=p.AR.studioCamera;
             ui=GameObject.Find("DeskPlanner UI").GetComponent<Canvas>();
@@ -259,9 +373,12 @@ namespace DeskPlanner.Editor
             p.Select(1);
             yield return null; yield return null;
             string original=JsonUtility.ToJson(p.Data);
+            Model(2,"Repka 5 Mini-ITX",MiniSize);
+            Pose(2,0,true,false);
+            Snap("mini-start");
             Click("Модель ПК"); yield return null;
             Click("Repka Pi 5"); yield return null; yield return null;
-            Verify(p.UI.Modal && original==JsonUtility.ToJson(p.Data),"preview does not edit tower");
+            Verify(p.UI.Modal && original==JsonUtility.ToJson(p.Data),"preview does not edit Mini-ITX");
             Snap("pi",true);
             Size(true); yield return null; yield return null;
             Snap("pi-portrait");
@@ -270,7 +387,7 @@ namespace DeskPlanner.Editor
             Model(1,"Repka Pi 5",new Vector3(89,21,58));
             Snap("pi-desk");
             Click("Отменить"); yield return null;
-            Verify(original==JsonUtility.ToJson(p.Data) && p.CanRedo,"undo restores original tower");
+            Verify(original==JsonUtility.ToJson(p.Data) && p.CanRedo,"undo restores original Mini-ITX");
             Click("Повторить"); yield return null;
             Model(1,"Repka Pi 5",new Vector3(89,21,58));
             Click("Крупный план"); yield return null; yield return null;
@@ -316,7 +433,7 @@ namespace DeskPlanner.Editor
             Click("Mini-ITX"); yield return null; yield return null;
             Snap("mini",true);
             Click("Применить"); yield return null; yield return null;
-            Model(2,"Repka 5 Mini-ITX",new Vector3(310,80,300));
+            Model(2,"Repka 5 Mini-ITX",MiniSize);
             var pc=p.Items[1];
             var enclosure=pc.GetComponent<BoxCollider>().size;
             var bounds=new Bounds(Vector3.up*enclosure.y*.5f,Vector3.zero);
@@ -330,7 +447,7 @@ namespace DeskPlanner.Editor
                    Mathf.Abs(bounds.center.x)+bounds.extents.x<=enclosure.x*.5f+.0005f &&
                    Mathf.Abs(bounds.center.z)+bounds.extents.z<=enclosure.z*.5f+.0005f,
                    "case fits its placement box "+bounds.ToString("F4"));
-            Verify(bounds.size.x>.298f && bounds.size.z>.288f && bounds.size.y>.075f,
+            Verify(bounds.size.x>.074f && bounds.size.z>.296f && bounds.size.y>.286f,
                    "full case geometry visible");
             Verify(Shows("Крупный план") && !Shows("Крепление"),"case has desk controls");
             Click("Крупный план"); yield return null; yield return null;
@@ -341,12 +458,27 @@ namespace DeskPlanner.Editor
             Snap("mini-desk-portrait");
             Click("Модель ПК"); yield return null; yield return null;
             Snap("mini-dialog-portrait");
-            Click("Корпус"); yield return null;
             Click("Применить"); yield return null; yield return null;
-            Verify(!p.UI.Modal && p.Data.pcModel==0 && p.Data.pcVesa==0 &&
-                Shows("Размеры") && Shows("Разместить ПК") && !Shows("Крупный план"),"tower controls restored");
-            Verify(p.Names.Count==plans && !p.AR.Active,"plan list unchanged and studio-only run");
+            Size(false); yield return null; yield return null;
+            var mini=CaseChecks(2);
+            while(mini.MoveNext()) yield return mini.Current;
+            Click("Модель ПК"); yield return null;
+            Click("Башня"); yield return null; yield return null;
+            Snap("tower-dialog",true);
+            Click("Применить"); yield return null; yield return null;
+            Model(0,"Системный блок",TowerSize);
+            var tower=CaseChecks(0);
+            while(tower.MoveNext()) yield return tower.Current;
+            Size(true); yield return null; yield return null;
             Snap("tower-portrait");
+            Click("Сбросить"); yield return null;
+            Click("Сбросить"); yield return null; yield return null;
+            Verify(original==JsonUtility.ToJson(p.Data),"reset restores initial open upright Mini-ITX");
+            p.Select(1); yield return null;
+            Model(2,"Repka 5 Mini-ITX",MiniSize);
+            Pose(2,0,true,false);
+            Verify(p.Names.Count==plans && !p.AR.Active,"plan list unchanged and studio-only run");
+            Snap("mini-reset-portrait");
         }
     }
 }

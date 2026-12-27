@@ -38,6 +38,17 @@ namespace DeskPlanner
         // Keep its editable dimensions and the last desktop pose even when
         // temporarily using a fixed-size board behind the display.
         public int pcModel, pcVesa;
+        public int pcFace; // Supporting face: bottom, top, left, right, front, back.
+        public bool pcOpen;
+
+        // Keep the parameterless constructor compatible with legacy plans.
+        // This position leaves room for all six faces on the default desk.
+        public static Layout NewPlan()
+        {
+            var plan = new Layout { pcModel = 2, pcOpen = true };
+            plan.items[PC] = new ItemPose(.445f, .12f);
+            return plan;
+        }
         public string PcName { get { return pcModel == 1 ? "Repka Pi 5" :
             pcModel == 2 ? "Repka 5 Mini-ITX" : "Системный блок"; } }
         public const float MountDepth = .032f;
@@ -70,11 +81,14 @@ namespace DeskPlanner
             if (model == pcModel) return true;
             pcModel = model;
             pcVesa = 0;
+            pcFace = 0;
+            pcOpen = model == 2;
+            // Both enclosures can stand on the floor. Keep the chosen pose
+            // and report any overlap with the feet after a change of size.
+            if (pcOnFloor && model != 1) return true;
             bool fromFloor = pcOnFloor;
             pcOnFloor = false;
-            // Keep a valid manual placement (including its rotation). The
-            // open Mini-ITX case is wider than the tower and can otherwise
-            // overhang the desk or block the mouse at the tower's position.
+            // Keep a valid manual placement, including the rotation on the desk.
             if (fromFloor || (Check(PC).mask & (1 << PC)) != 0)
             {
                 bool sideways = Mm(PC,1) > Mm(Desk,1);
@@ -210,6 +224,18 @@ namespace DeskPlanner
 
         static int Value(int mm, int standard) { return mm == 0 ? standard : mm; }
 
+        // Nominal upright dimensions, independent of the supporting face.
+        // Opening the removable panel leaves the outer frame unchanged.
+        public int CaseMm(int axis)
+        {
+            if (axis < 0 || axis > 2) throw new ArgumentOutOfRangeException("axis");
+            // Pi 5 envelope rounded outwards from the STL (repka-pi.ru/docs/136).
+            // Mini-ITX case estimated from the photo at repka-pi.ru/mini_itx.
+            if (pcModel == 1) return axis == 0 ? 89 : axis == 1 ? 58 : 21;
+            if (pcModel == 2) return axis == 0 ? 80 : axis == 1 ? 310 : 300;
+            return axis == 0 ? Value(pcWidthMm,220) : axis == 1 ? Value(pcDepthMm,440) : Value(pcHeightMm,450);
+        }
+
         public int Mm(int id, int axis)
         {
             if (axis < 0 || axis > 2) throw new ArgumentOutOfRangeException("axis");
@@ -221,12 +247,9 @@ namespace DeskPlanner
                     if (axis == 1) return size == 32 ? 240 : size == 27 ? 220 : 180;
                     return 105 + (w * 9 + 8) / 16; // overall height, including the stand
                 case PC:
-                    // The Pi 5 envelope is rounded outwards from the vendor
-                    // STL (repka-pi.ru/docs/136). Mini-ITX uses the full open
-                    // case estimated from the photo at repka-pi.ru/mini_itx.
-                    if (pcModel == 1) return axis == 0 ? 89 : axis == 1 ? 58 : 21;
-                    if (pcModel == 2) return axis == 0 ? 310 : axis == 1 ? 300 : 80;
-                    return axis == 0 ? Value(pcWidthMm,220) : axis == 1 ? Value(pcDepthMm,440) : Value(pcHeightMm,450);
+                    if (pcFace == 2 || pcFace == 3) return CaseMm(2-axis);
+                    if (pcFace == 4 || pcFace == 5) return CaseMm(axis == 0 ? 0 : 3-axis);
+                    return CaseMm(axis);
                 case Keyboard:
                     return axis == 0 ? Value(keyboardWidthMm,440) : axis == 1 ? Value(keyboardDepthMm,150) : 32;
                 case Mouse:
@@ -300,7 +323,8 @@ namespace DeskPlanner
             if ((size != 24 && size != 27 && size != 32) || finish < 0 || finish > 2 ||
                 !Finite(yaw) || items == null || items.Length != 4) return false;
             if (ExtraCount > MaxExtras || pcModel < 0 || pcModel > 2 ||
-                (pcModel != 0 && pcOnFloor) ||
+                pcFace < 0 || pcFace > 5 ||
+                (pcModel == 1 && (pcOnFloor || pcOpen || pcFace != 0)) ||
                 (pcVesa != 0 && (pcModel != 1 || (pcVesa != 75 && pcVesa != 100)))) return false;
             // Validate the stored tower even when the active model hides it.
             if ((pcWidthMm != 0 && !Within(PC,0,pcWidthMm)) ||
@@ -602,7 +626,7 @@ namespace DeskPlanner
                     string name = zone ? "Зона мыши" : first == Monitor ? "Опора монитора" : Name(l,first);
                     return name + " за краем стола на " + amount;
                 }
-                if (second == Desk) return "ПК и ножка стола пересекаются на " + amount;
+                if (second == Desk) return Name(l,PC) + " и ножка стола пересекаются на " + amount;
                 if (first == Monitor && second == PC && l.pcVesa != 0)
                     return "Крепление VESA задевает кронштейн на " + amount;
                 string a = zone ? "Зона мыши" : Name(l,first);

@@ -264,6 +264,8 @@ namespace DeskPlanner
             pcAttachment=Btn(properties,"Крепление",0,56,142,46,ShowVesa);
             pcAttachment.image.color=Hex("E6F2EE");
             pcDetail=Btn(properties,"Крупный план",152,56,142,46,()=>app.SetView(app.View==3?0:3));
+            pcCase=Btn(properties,"Корпус",0,56,142,46,ShowCase);
+            pcCase.image.color=Hex("E6F2EE");
             pcPosition=Btn(properties,"Разместить ПК",152,56,142,46,ShowPlacement);
             pcPosition.image.color=Hex("E6F2EE");
             mount=Btn(properties,"Крепление",0,56,142,46,ShowMount);
@@ -348,6 +350,7 @@ namespace DeskPlanner
             }
             contours=Btn(views,"Контуры",295,7,106,46,app.ToggleContours);
             rearView=Btn(views,"Сзади",407,7,96,46,()=>app.SetView(4));
+            caseDetail=Btn(views,"Крупный план",407,7,145,46,()=>app.SetView(app.View==3?0:3),false,16);
             target=Box(root,"Floor target",0,0,12,12,white,6);
             target.gameObject.AddComponent<Outline>().effectColor=ink;
             welcome=Card(root,"AR welcome",0,243,568,206);
@@ -404,23 +407,25 @@ namespace DeskPlanner
 
             // Recompute the entire inspector for every selection, plan and reset.
             Visible(sizes,monitor);
-            bool tower=pc && data.pcModel==0, board=pc && !tower;
-            bool detail=board && !app.AR.Active;
+            bool enclosure=pc && data.pcModel!=1;
+            bool board=pc && !enclosure;
             Visible(pcModel,pc);
-            Visible(pcAttachment,pc && data.pcModel==1);
-            Visible(pcDetail,detail);
-            if(detail)
+            Visible(pcCase,enclosure);
+            Visible(pcAttachment,board);
+            Visible(pcDetail,board && !app.AR.Active);
+            Visible(caseDetail,enclosure && !app.AR.Active);
+            if(pc && !app.AR.Active)
             {
-                pcDetail.GetComponentInChildren<Text>().text=app.View==3?"Весь стол":"Крупный план";
-                Choose(pcDetail,app.View==3);
+                var detail=enclosure?caseDetail:pcDetail;
+                detail.GetComponentInChildren<Text>().text=app.View==3?"Весь стол":"Крупный план";
+                Choose(detail,app.View==3);
             }
-            Visible(dimensions,!monitor && (!pc || tower));
-            Set((RectTransform)dimensions.transform,0,tower?56:0,142,46);
+            Visible(dimensions,!monitor && !pc);
             Visible(gaps,!desk);
-            Visible(pcPosition,tower);
+            Visible(pcPosition,enclosure);
             Visible(mount,monitor);
             Visible(removeItem,id>4);
-            Visible(editingHint,!monitor && !desk && (!pc || (board && (!detail || data.pcModel==2))));
+            Visible(editingHint,!monitor && !desk && (!pc || (board && app.AR.Active)));
             Visible(deskTabs,desk);
             Choose(moveDesk,deskShift);
             Choose(finishDesk,!deskShift);
@@ -432,7 +437,7 @@ namespace DeskPlanner
             Set((RectTransform)gaps.transform,152,monitor?56:0,142,46);
             Set(editingHint.rectTransform,pc && data.pcModel==1?152:0,56,pc?142:id>4?146:294,46);
             editingHint.text=id>4?"Высота "+Number(data.Mm(id,2)*.1f)+" см":
-                pc?(data.pcVesa!=0?"VESA "+data.pcVesa:data.pcOnFloor?"На полу":data.pcModel==2?"Открытый корпус":"На столе"):
+                pc?(data.pcVesa!=0?"VESA "+data.pcVesa:"На столе"):
                 id==2?"Перетащите клавиатуру или выберите шаг и направление.":
                 id==3?"Зона движения мыши 20 × 20 см. Оставьте её свободной.":"";
             angle.text=Mathf.RoundToInt(Mathf.DeltaAngle(0,desk?data.yaw:data.Pose(pc && data.pcVesa!=0?0:id).angle))+"°";
@@ -528,7 +533,7 @@ namespace DeskPlanner
             if(!active)
             {
                 float viewsY=stacked && !folded?y-70:bottom-60;
-                float viewsWidth=app.Data.pcVesa!=0?510:408;
+                float viewsWidth=caseDetail.gameObject.activeSelf?559:app.Data.pcVesa!=0?510:408;
                 Set(views,stacked && !folded?(left+right-viewsWidth)*.5f:left,viewsY,viewsWidth,60);
                 float edge=stacked || folded?right:x-12;
                 float start=top+bar.sizeDelta.y+8;
@@ -605,9 +610,12 @@ namespace DeskPlanner
             { Visible(bubble,false); return; }
             int id=app.Selected;
             float lift=id==0?.105f+(app.Data.size==24?.55f:app.Data.size==27?.62f:.73f)*.5625f:
-                       id==1?(app.Data.pcModel==0?.45f:app.Data.Mm(1,2)*.001f):id==4?.02f:id>=5?1f:.045f;
+                       id==1?app.Data.Mm(1,2)*.001f:id==4?.02f:id>=5?1f:.045f;
             Transform item=id==4?app.Table:app.ItemTransform(id);
-            Vector3 pt=ar.Current.WorldToScreenPoint(item.TransformPoint(0,lift,0));
+            Vector3 anchor=id==1 && app.Data.pcVesa==0
+                ? item.GetComponent<BoxCollider>().bounds.center+app.Table.up*(lift*.5f)
+                : item.TransformPoint(0,lift,0);
+            Vector3 pt=ar.Current.WorldToScreenPoint(anchor);
             bool inFrame=pt.z>0 && pt.x*k>left && pt.x*k<right-334 && pt.y*k>0 && pt.y*k<height;
             Visible(bubble,inFrame);
             if(!inFrame)return;
@@ -632,7 +640,8 @@ namespace DeskPlanner
 
         void ShowPlacement()
         {
-            Open("Размещение ПК",462);
+            bool tower=app.Data.pcModel==0;
+            Open("Размещение ПК",tower?522:462);
             Body("Выберите начальное место. Затем потяните корпус или сдвиньте кнопками в нужном направлении.",100,68);
             string[] names={"На стол","Под стол слева","Под стол справа","Рядом слева","Рядом справа"};
             for(int i=0;i<5;i++)
@@ -644,6 +653,7 @@ namespace DeskPlanner
                 b.image.color=i==0?mint:Hex("EDF4EF");
             }
             Body("На полу проверяются пересечения с опорами стола. Учитывайте также реальную мебель в комнате.",374,66);
+            if(tower)Btn(dialog,"Размеры",30,444,480,52,ShowDimensions,false,18).image.color=mint;
         }
 
         void ShowClearances()
@@ -756,13 +766,14 @@ namespace DeskPlanner
                 nameBox=EntryBox("Название","Предмет "+(app.Data.ExtraCount+1),180,104,330,false);
                 Label(dialog,"Макет в виде блока на столе. Размеры в сантиметрах.",30,158,480,35,16,muted);
             }
-            else Label(dialog,"Размеры в сантиметрах. Можно ввести число вручную.",30,100,480,44,16,muted);
+            else Label(dialog,id==1?"Размеры стоящего корпуса в сантиметрах.":
+                "Размеры в сантиметрах. Можно ввести число вручную.",30,100,480,44,16,muted);
             string[] names={"Ширина","Глубина","Высота"};
             var fields=new InputField[axes];
             for(int i=0;i<axes;i++)
             {
                 int lo=Layout.MinMm(id,i), hi=Layout.MaxMm(id,i);
-                int initial=create?(i==2?120:100):app.Data.Mm(id,i);
+                int initial=create?(i==2?120:100):id==1?app.Data.CaseMm(i):app.Data.Mm(id,i);
                 float row=y+i*78;
                 Label(dialog,names[i],30,row,166,28,18,ink,true);
                 Label(dialog,Number(lo*.1f)+"–"+Number(hi*.1f)+" см",30,row+28,168,26,15,muted);
