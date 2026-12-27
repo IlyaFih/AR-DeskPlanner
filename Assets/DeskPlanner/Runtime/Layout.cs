@@ -34,6 +34,55 @@ namespace DeskPlanner
         public bool pcOnFloor, monitorArm;
         public float ArmZ { get { return Mm(4,1)*.0005f - .03f; } }
 
+        // A missing model or mount in pre-2.3 plans means the original tower.
+        // Keep its editable dimensions and the last desktop pose even when
+        // temporarily using a fixed-size board behind the display.
+        public int pcModel, pcVesa;
+        public string PcName { get { return pcModel == 1 ? "Repka Pi 5" :
+            pcModel == 2 ? "Repka 5 Mini-ITX" : "Системный блок"; } }
+        public const float MountDepth = .032f;
+        public float MountSide { get { return pcVesa == 100 ? .114f : .090f; } }
+        public float MountedY { get { return .105f + Mm(Monitor,0)*.00028125f; } }
+
+        // The adapter touches the 36 mm display enclosure. It is offset to
+        // the right so that the centre of the screen stays free for the arm.
+        // Return a derived pose without mutating the PC's desktop position.
+        public ItemPose MountedPose()
+        {
+            ItemPose screen = items[Monitor];
+            double radians = (screen.angle % 360) * (Math.PI / 180);
+            double c = Math.Cos(radians), s = Math.Sin(radians);
+            const double x = .125, z = .018 + MountDepth*.5;
+            return new ItemPose(screen.x + (float)(x*c + z*s),
+                                screen.z + (float)(z*c - x*s), screen.angle);
+        }
+
+        public bool SetVesa(int mm)
+        {
+            if (pcModel != 1 || (mm != 0 && mm != 75 && mm != 100)) return false;
+            pcVesa = mm;
+            return true;
+        }
+
+        public bool SetPcModel(int model)
+        {
+            if (model < 0 || model > 2 || !HasValidData()) return false;
+            if (model == pcModel) return true;
+            pcModel = model;
+            pcVesa = 0;
+            if (pcOnFloor)
+            {
+                // A desktop board cannot inherit the tower's floor position.
+                // Prefer the right side, looking for free space if occupied.
+                pcOnFloor = false;
+                int w = Mm(PC,0), d = Mm(PC,1), h = Mm(PC,2);
+                items[PC] = new ItemPose((Mm(Desk,0)-w)*.0005f-.03f,0);
+                if ((Check(PC).mask & (1 << PC)) != 0)
+                    items[PC] = FreeSpot(w,d,h,true);
+            }
+            return true;
+        }
+
         [Serializable]
         public class ExtraItem
         {
@@ -118,9 +167,16 @@ namespace DeskPlanner
             int id = FirstExtra + count;
             if (count >= MaxExtras || !ValidName(name) || !HasValidData() ||
                 !Within(id,0,w) || !Within(id,1,d) || !Within(id,2,h)) return -1;
-            int freeWidth = Mm(Desk,0)-w, freeDepth = Mm(Desk,1)-d;
-            if (freeWidth < 0 || freeDepth < 0) return -1;
+            if (w > Mm(Desk,0) || d > Mm(Desk,1)) return -1;
+            ItemPose p = FreeSpot(w,d,h,false);
+            Array.Resize(ref extras,count+1);
+            extras[count] = new ExtraItem { name=name, width=w, depth=d, height=h, pose=p };
+            return id;
+        }
 
+        ItemPose FreeSpot(int w, int d, int h, bool movingPC)
+        {
+            int freeWidth = Mm(Desk,0)-w, freeDepth = Mm(Desk,1)-d;
             var geometry = new Geometry(this);
             var p = new ItemPose();
             // Sample both limits, including an exact fit on either axis. Prefer
@@ -135,12 +191,10 @@ namespace DeskPlanner
                 p.x = nx == 0 ? 0 : freeWidth*.001f*((float)col/nx-.5f);
                 p.z = nz == 0 ? 0 : freeDepth*.001f*(.5f-(float)row/nz);
                 var test = new Box(p,w*.001,d*.001,h*.001);
-                found = geometry.Fits(test,pass == 0 ? .01 : 0);
+                found = geometry.Fits(test,pass == 0 ? .01 : 0,movingPC);
             }
             if (!found) p.x = p.z = 0; // keep the new object editable and flag conflicts
-            Array.Resize(ref extras,count+1);
-            extras[count] = new ExtraItem { name=name, width=w, depth=d, height=h, pose=p };
-            return id;
+            return p;
         }
 
         static int Value(int mm, int standard) { return mm == 0 ? standard : mm; }
@@ -156,6 +210,11 @@ namespace DeskPlanner
                     if (axis == 1) return size == 32 ? 240 : size == 27 ? 220 : 180;
                     return 105 + (w * 9 + 8) / 16; // overall height, including the stand
                 case PC:
+                    // The Pi 5 envelope is rounded outwards from the vendor
+                    // STL (repka-pi.ru/docs/136). The Mini-ITX estimate includes
+                    // port overhang and cooling beyond its 170 x 170 mm PCB.
+                    if (pcModel == 1) return axis == 0 ? 89 : axis == 1 ? 58 : 21;
+                    if (pcModel == 2) return axis == 0 ? 180 : axis == 1 ? 170 : 30;
                     return axis == 0 ? Value(pcWidthMm,220) : axis == 1 ? Value(pcDepthMm,440) : Value(pcHeightMm,450);
                 case Keyboard:
                     return axis == 0 ? Value(keyboardWidthMm,440) : axis == 1 ? Value(keyboardDepthMm,150) : 32;
@@ -179,7 +238,7 @@ namespace DeskPlanner
         // report them, just as it does when switching monitor presets.
         public bool SetDimensions(int id, int w, int d, int h)
         {
-            if (id < PC || (id > Desk && !IsExtra(id))) return false;
+            if (id < PC || (id == PC && pcModel != 0) || (id > Desk && !IsExtra(id))) return false;
             if (h == 0 && id >= Keyboard && id <= Desk) h = Mm(id,2);
             if (!Within(id,0,w) || !Within(id,1,d) || !Within(id,2,h)) return false;
             switch (id)
@@ -229,7 +288,13 @@ namespace DeskPlanner
         {
             if ((size != 24 && size != 27 && size != 32) || finish < 0 || finish > 2 ||
                 !Finite(yaw) || items == null || items.Length != 4) return false;
-            if (ExtraCount > MaxExtras) return false;
+            if (ExtraCount > MaxExtras || pcModel < 0 || pcModel > 2 ||
+                (pcModel != 0 && pcOnFloor) ||
+                (pcVesa != 0 && (pcModel != 1 || (pcVesa != 75 && pcVesa != 100)))) return false;
+            // Validate the stored tower even when the active model hides it.
+            if ((pcWidthMm != 0 && !Within(PC,0,pcWidthMm)) ||
+                (pcDepthMm != 0 && !Within(PC,1,pcDepthMm)) ||
+                (pcHeightMm != 0 && !Within(PC,2,pcHeightMm))) return false;
             for (int id = Monitor; id < FirstExtra + ExtraCount; id++)
             {
                 if (id == Desk) continue;
@@ -237,7 +302,7 @@ namespace DeskPlanner
                 ItemPose p = Pose(id);
                 if (p == null || !Finite(p.x) || !Finite(p.z) || !Finite(p.angle)) return false;
             }
-            for (int id = PC; id < FirstExtra + ExtraCount; id++)
+            for (int id = Keyboard; id < FirstExtra + ExtraCount; id++)
                 for (int axis = 0; axis < 3; axis++)
                     if (!Within(id,axis,Mm(id,axis))) return false;
             return true;
@@ -339,7 +404,7 @@ namespace DeskPlanner
             readonly Box monitorBase, column, panel, beam, computer, keyboard, mouse, zone;
             readonly Box[] extra;
             readonly double halfWidth, halfDepth;
-            readonly bool onFloor, arm;
+            readonly bool onFloor, arm, mounted;
 
             static Box Equipment(Layout l, int id, double y = 0)
             {
@@ -351,6 +416,7 @@ namespace DeskPlanner
                 halfWidth = l.Mm(Desk,0)*.0005;
                 halfDepth = l.Mm(Desk,1)*.0005;
                 onFloor = l.pcOnFloor;
+                mounted = l.pcVesa != 0;
                 ItemPose screen = l.items[Monitor];
                 double width = l.Mm(Monitor,0)*.001;
                 arm = l.monitorArm;
@@ -370,7 +436,9 @@ namespace DeskPlanner
                     beam = default(Box);
                 }
                 panel = new Box(screen, width, .036, width * .5625, .105);
-                computer = Equipment(l, PC, onFloor ? -.75 : 0);
+                computer = mounted
+                    ? new Box(l.MountedPose(), l.MountSide, MountDepth, l.MountSide, l.MountedY - l.MountSide*.5)
+                    : Equipment(l, PC, onFloor ? -.75 : 0);
                 keyboard = Equipment(l, Keyboard);
                 mouse = Equipment(l, Mouse);
                 zone = new Box(l.items[Mouse], .20, .20, .04, parallelToDesk: true);
@@ -393,7 +461,7 @@ namespace DeskPlanner
             public double Edge(int id, out bool travel)
             {
                 travel = false;
-                if (id == PC && onFloor) return double.PositiveInfinity;
+                if (id == PC && (onFloor || mounted)) return double.PositiveInfinity;
                 if (id == Monitor && arm)
                 {
                     // The clamp always meets the back edge. Measure usable
@@ -420,10 +488,10 @@ namespace DeskPlanner
                 return gap;
             }
 
-            public bool Fits(Box candidate, double padding)
+            public bool Fits(Box candidate, double padding, bool movingPC)
             {
                 double limit = padding - Epsilon;
-                if (ToBox(Monitor,candidate) < limit || Separation(computer,candidate) < limit ||
+                if (ToBox(Monitor,candidate) < limit || (!movingPC && Separation(computer,candidate) < limit) ||
                     Separation(keyboard,candidate) < limit || Separation(mouse,candidate) < limit ||
                     Separation(zone,candidate) < limit) return false;
                 if (extra != null)
@@ -500,6 +568,7 @@ namespace DeskPlanner
 
             static string Name(Layout l, int id)
             {
+                if (id == PC && l.pcModel != 0) return l.PcName;
                 return id < Desk ? Names[id] : "«" + l.ExtraName(id) + "»";
             }
 
@@ -523,6 +592,8 @@ namespace DeskPlanner
                     return name + " за краем стола на " + amount;
                 }
                 if (second == Desk) return "ПК и ножка стола пересекаются на " + amount;
+                if (first == Monitor && second == PC && l.pcVesa != 0)
+                    return "Крепление VESA задевает кронштейн на " + amount;
                 string a = zone ? "Зона мыши" : Name(l,first);
                 int other = zone && second == Mouse ? first : second;
                 string b = other == PC || other >= FirstExtra ? Name(l,other) : Names[other].ToLowerInvariant();

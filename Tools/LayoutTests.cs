@@ -437,6 +437,163 @@ static class LayoutTests
             l.items[0].z-=.0001f;
             Verify(l,1,true,"60 см");
         });
+        Test("model changes preserve the tower, desktop pose and legacy defaults", l => {
+            Expect(l.pcModel==0 && l.pcVesa==0 && l.PcName=="Системный блок","legacy defaults");
+            Expect(l.SetDimensions(1,182,367,399),"custom tower dimensions");
+            l.items[1]=new ItemPose(.42f,.03f,12);
+            Expect(l.SetPcModel(1) && l.PcName=="Repka Pi 5","Pi selection");
+            Expect(l.Mm(1,0)==89 && l.Mm(1,1)==58 && l.Mm(1,2)==21,"Pi envelope");
+            Expect(!l.SetDimensions(1,220,440,450),"resized Pi");
+            Verify(l,0,false);
+            Expect(l.SetVesa(100) && l.SetPcModel(1) && l.pcVesa==100,"repeated selection detached plate");
+            Layout c=l.Copy();
+            Expect(c.SetPcModel(2) && c.PcName=="Repka 5 Mini-ITX" && c.pcVesa==0,"switch to Mini-ITX");
+            Expect(c.Mm(1,0)==180 && c.Mm(1,1)==170 && c.Mm(1,2)==30,"Mini-ITX envelope");
+            Expect(!c.SetDimensions(1,220,440,450) && !c.SetVesa(75),"editable or mounted Mini-ITX");
+            Expect(c.items[1].x==.42f && c.items[1].z==.03f && c.items[1].angle==12,"lost pose");
+            Expect(c.SetPcModel(0) && !c.SetVesa(100),"tower selection");
+            Expect(c.Mm(1,0)==182 && c.Mm(1,1)==367 && c.Mm(1,2)==399,"lost tower size");
+            Expect(l.pcModel==1 && l.pcVesa==100,"shared state");
+        });
+        Test("floor to board finds free space on the desk", l => {
+            l.pcOnFloor=true;
+            l.items[1]=new ItemPose(1.5f,-.2f,71);
+            int id=l.AddExtra("Книга",220,220,30);
+            l.Pose(id).x=.47f; l.Pose(id).z=0;
+            foreach(int model in new[]{1,2})
+            {
+                Layout c=l.Copy();
+                Expect(c.SetPcModel(model) && !c.pcOnFloor,"board remained on floor");
+                Verify(c,0,false);
+                Expect(c.EdgeCm(1)>=0 && c.ClearanceCm(1,id)>=0,"bad placement");
+            }
+        });
+        Test("rotated board dimensions, screen overhang and mouse travel", l => {
+            l.size=32;
+            Verify(l,3,false);
+            l.SetPcModel(1);
+            Verify(l,0,false);
+            l.items[1]=new ItemPose(.5555f,0);
+            Near(l.EdgeCm(1),0);
+            l.items[1].angle=90;
+            Near(l.EdgeCm(1),1.55);
+            l.SetPcModel(2);
+            Verify(l,2,true,"Mini-ITX");
+            Near(l.EdgeCm(1),-4.05);
+            l.items[1]=new ItemPose(.24f,.12f);
+            Verify(l,0,false);
+            Gap(l,3);
+            l.items[1].x=.20f;
+            Verify(l,3,false,"Mini-ITX");
+            l.SetPcModel(1);
+            Verify(l,0,false);
+            l.items[1]=new ItemPose(.39f,-.16f);
+            Verify(l,10,false,"Зона мыши и Repka Pi 5");
+        });
+        Test("VESA follows the display, not the table axes, and restores the board pose", l => {
+            l.SetPcModel(1);
+            l.items[1]=new ItemPose(.49f,.07f,-22);
+            Expect(l.SetVesa(75),"mount rejected");
+            Near(l.MountSide*100,9);
+            Near(l.MountedY*100,25.96875);
+            Near(l.MountedPose().x*100,12.5);
+            Near(l.MountedPose().z*100,15.4);
+            Gap(l,0);
+            Expect(float.IsPositiveInfinity(l.EdgeCm(1)) && float.IsPositiveInfinity(l.ClearanceCm(1,3)),
+                   "mounted board still occupies the desk");
+            l.size=32;
+            l.items[0]=new ItemPose(.4f,.12f,90);
+            l.yaw=49;
+            l.SetVesa(100);
+            Near(l.MountSide*100,11.4);
+            Near(l.MountedY*100,31.03125);
+            ItemPose p=l.MountedPose();
+            Near(p.x*100,43.4);
+            Near(p.z*100,-.5);
+            Expect(p.angle==90,"incorrect attachment angle");
+            Verify(l,0,false);
+            Gap(l,0);
+            Expect(l.SetVesa(0) && l.items[1].x==.49f && l.items[1].z==.07f && l.items[1].angle==-22,
+                   "desktop pose not retained");
+        });
+        Test("VESA contact remains exact through a complete turn of all three screens", l => {
+            l.SetPcModel(1);
+            l.items[0].x=-.18f;
+            l.items[0].z=.10f;
+            foreach(int size in new[]{24,27,32})
+            foreach(int side in new[]{75,100})
+            {
+                l.size=size;
+                l.SetVesa(side);
+                for(int angle=-180; angle<180; angle++)
+                {
+                    l.items[0].angle=angle;
+                    double a=angle*Math.PI/180;
+                    ItemPose p=l.MountedPose();
+                    double dx=p.x-l.items[0].x, dz=p.z-l.items[0].z;
+                    Near((float)((dx*Math.Cos(a)-dz*Math.Sin(a))*100),12.5);
+                    Near((float)((dx*Math.Sin(a)+dz*Math.Cos(a))*100),3.4);
+                    Result result=l.Check();
+                    Expect(result.ok && result.gap==0,"spurious panel conflict at "+angle);
+                }
+            }
+        });
+        Test("VESA plate height and size control accessory conflicts", l => {
+            l.SetPcModel(1);
+            l.SetVesa(75);
+            int id=l.AddExtra("Лампа",10,20,210);
+            l.Pose(id).x=.165f; l.Pose(id).z=.16f;
+            Verify(l,0,false);
+            Expect(float.IsPositiveInfinity(l.ClearanceCm(1,id)),"below small mount");
+            l.SetVesa(100);
+            Verify(l,34,false,"Repka Pi 5");
+            Near(l.ClearanceCm(1,id),-2);
+            Near(l.ClearanceCm(id,1),-2);
+            l.size=27;
+            Verify(l,0,false);
+            l.SetDimensions(id,10,20,300);
+            Verify(l,34,false);
+            l.items[0].x=-.1f;
+            Verify(l,0,false);
+        });
+        Test("VESA clears the arm in front view but a swivel can hit the rail", l => {
+            l.monitorArm=true;
+            l.SetPcModel(1);
+            foreach(int side in new[]{75,100})
+            {
+                l.SetVesa(side);
+                foreach(int size in new[]{24,27,32})
+                {
+                    l.size=size;
+                    l.items[0].angle=0;
+                    Verify(l,0,false);
+                    Gap(l,0);
+                    l.items[0].angle=-75;
+                    Verify(l,3,false,"кронштейн");
+                    Expect(l.ClearanceCm(0,1)<0,"arm penetration missing");
+                    l.items[0].angle=30;
+                    Verify(l,0,false);
+                }
+            }
+        });
+        Test("invalid PC variants cannot be selected, loaded or hidden in a saved board", l => {
+            Expect(!l.SetPcModel(-1) && !l.SetPcModel(3) && l.pcModel==0,"invalid model");
+            l.SetPcModel(1);
+            l.SetVesa(75);
+            Expect(!l.SetVesa(90) && l.pcVesa==75,"invalid VESA pitch");
+            Action<Layout>[] edits = {
+                x=>x.pcModel=-1, x=>x.pcModel=3, x=>x.pcModel=0, x=>x.pcModel=2,
+                x=>x.pcOnFloor=true, x=>x.pcVesa=-75, x=>x.pcVesa=120,
+                x=>x.pcHeightMm=1, x=>x.pcWidthMm=351, x=>x.pcDepthMm=-1,
+                x=>x.items[1].angle=float.NaN
+            };
+            foreach(Action<Layout> edit in edits)
+            {
+                Layout bad=l.Copy();
+                edit(bad);
+                Expect(!bad.IsValid() && !bad.Copy().IsValid(),"corrupt board accepted");
+            }
+        });
         Test("corrupt extra data cannot be loaded", l => {
             l.AddExtra("A",40,50,60);
             Action<Layout>[] edits = {
