@@ -10,7 +10,7 @@ namespace DeskPlanner
     /// Each named assembly is editable in the hierarchy and takes one draw call.
     /// All dimensions are metres. The caller owns parent poses and hit testing.
     /// </summary>
-    public static class Furniture
+    public static partial class Furniture
     {
         const string Prefix = "DeskPlanner / ";
         const int Black = 0x131C23, Graphite = 0x27343D, Steel = 0x42505B;
@@ -84,7 +84,7 @@ namespace DeskPlanner
             else UnityEngine.Object.DestroyImmediate(target);
         }
 
-        sealed class Part
+        sealed partial class Part
         {
             readonly List<Vector3> vertices = new List<Vector3>();
             readonly List<Vector3> normals = new List<Vector3>();
@@ -261,6 +261,7 @@ namespace DeskPlanner
                 Shader surface = Resources.Load<Shader>("Surface");
                 if (!surface) throw new InvalidOperationException("Missing Resources/Surface.shader");
                 var mesh = new Mesh { name = Prefix + name };
+                if (vertices.Count > 65535) mesh.indexFormat = IndexFormat.UInt32;
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(normals);
                 mesh.SetColors(colors);
@@ -441,6 +442,38 @@ namespace DeskPlanner
             if (!visible) return;
             rail.localPosition = new Vector3(0,0,(armZ+monitorZ)*.5f);
             rail.localScale = new Vector3(1,1,span);
+        }
+
+        public static void BuildPC(Transform root, int model, int vesa=0)
+        {
+            if (model == 1)
+            {
+                RepkaPi(root);
+                if (vesa != 0) BoardMount(root, vesa);
+            }
+            else if (model == 2) MiniItx(root);
+            else Computer(root);
+        }
+
+        // Illustrative open adapter. In the PCB frame the display back is at y=-11 mm.
+        // Leave the components visible and the monitor support clear.
+        static void BoardMount(Transform root, int pitch)
+        {
+            var p = new Part();
+            double r=pitch*.0005;
+            foreach (int side in Sides)
+            {
+                p.Box(0,-.0095,side*r,2*r+.012,.003,.012,Graphite);
+                p.Box(side*r,-.0095,0,.012,.003,2*r-.012,Graphite);
+                p.Box(0,-.007,side*.0245,2*r+.004,.002,.009,Steel);
+                foreach(int row in Sides)
+                {
+                    p.Cylinder(side*r,-.007,row*r,.004,.002,Silver,16);
+                    p.Box(side*r,-.00595,row*r,.004,.0002,.0009,Black);
+                    p.Cylinder(side*.029-.010,-.002,row*.0245-.0015,.0029,.008,0xCE9A53,12);
+                }
+            }
+            p.Save(root,"VESA "+pitch);
         }
 
         static void Computer(Transform root)
