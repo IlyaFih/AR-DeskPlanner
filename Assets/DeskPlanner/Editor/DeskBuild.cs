@@ -164,6 +164,8 @@ namespace DeskPlanner.Editor
             if(!config || !config.Manager || !config.Manager.activeLoaders.AnyLoader())
                 throw new BuildFailedException("Enable Google ARCore in XR Plug-in Management > Android.");
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,"ru.deskplanner.unity");
+            PlayerSettings.bundleVersion="2.1";
+            PlayerSettings.Android.bundleVersionCode=3;
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android,ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures=AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel26;

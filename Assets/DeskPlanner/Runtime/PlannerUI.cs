@@ -14,7 +14,7 @@ namespace DeskPlanner
         Font font;
         Sprite rounded;
         RectTransform root, bar, studio, leave, tools, views, scan, target, arActions, actions;
-        RectTransform sheet, dialog, notice, bubble, shift, sizes, rotation;
+        RectTransform sheet, dialog, notice, bubble, shift, sizes, rotation, welcome, disclosure;
         Text title, spec, clearance, angle, finish, hint, tip, fps, toast, editingHint, deskHint;
         Button contours, place, save, arSave, help;
         readonly Button[] objects = new Button[5], inches = new Button[3],
@@ -30,7 +30,7 @@ namespace DeskPlanner
         float hideAt, width, left, right;
         bool showFps;
         int lastFps = -1;
-        const string FirstRun = "DeskPlanner.IntroSeen";
+
         public bool Modal { get { return sheet && sheet.gameObject.activeSelf; } }
 
         static Color Hex(string hex)
@@ -186,7 +186,7 @@ namespace DeskPlanner
             Visible(sheet,false);
             Refresh();
             LateUpdate();
-            if (PlayerPrefs.GetInt(FirstRun,0) == 0) ShowHelp();
+
         }
 
         void BuildBar()
@@ -206,7 +206,7 @@ namespace DeskPlanner
             save = Btn(actions,"Сохранить",230,9,119,46,ShowSave,true);
             Btn(actions,"В комнату",356,9,124,46,ShowAR,true);
             leave = Node(bar,"AR",340,0,144,64);
-            Btn(leave,"Выйти из AR",0,9,140,46,() => app.AR.Leave(),true);
+            Btn(leave,"3D-студия",0,9,140,46,app.AR.Leave).image.color=mint;
             var meter = Btn(bar,"FPS",0,10,83,44,() => { app.ClickSound(); showFps=!showFps; lastFps=-1; },false,14);
             fps = meter.GetComponentInChildren<Text>();
             fps.color = muted;
@@ -276,9 +276,20 @@ namespace DeskPlanner
             contours=Btn(views,"Контуры",295,7,106,46,app.ToggleContours);
             target=Box(root,"Floor target",0,0,12,12,white,6);
             target.gameObject.AddComponent<Outline>().effectColor=ink;
+            welcome=Card(root,"AR welcome",0,243,568,206);
+            Label(welcome,"ПРИМЕРКА В AR",30,24,500,24,15,green,true);
+            Label(welcome,"Где поставить стол?",30,56,510,45,31,ink,true);
+            Label(welcome,"Освободите место 120 × 60 см. Направьте камеру на пол и медленно поверните телефон, пока не появится зелёный контур.",30,108,508,76,19,ink);
             scan=Card(root,"Floor placement",0,610,720,70);
             hint=Label(scan,"",17,0,510,70,17,ink,true);
             place=Btn(scan,"Поставить стол",536,10,174,50,() => app.AR.Confirm(),true);
+            // Non-modal disclosure stays available while choosing a spot.
+            disclosure=Node(scan,"ARCore notice",0,66,720,56);
+            Stroke(disclosure,17,0,686,1,line);
+            Label(disclosure,"Приложение использует Сервисы Google Play для AR (ARCore), которые предоставляет Google.",17,4,386,48,14,muted);
+            var privacy=Btn(disclosure,"Политика конфиденциальности Google",418,6,290,44,OpenPrivacy,false,14);
+            privacy.image.color=Hex("EDF4EF");
+            privacy.GetComponentInChildren<Text>().color=green;
         }
 
         public void Refresh()
@@ -343,11 +354,20 @@ namespace DeskPlanner
             Set((RectTransform)help.transform,active?290:barWidth-546,10,44,44);
             Visible(studio,!active); Visible(leave,active);
             Visible(views,!active); Visible(tools,editing); Visible(arActions,active);
+            bool connecting=ar.Connecting;
+            bool showDisclosure=connecting || ar.State==ArPlacement.Phase.Scanning || ar.State==ArPlacement.Phase.Ready;
+            Visible(welcome,connecting);
+            Set(welcome,width/2-284,215,568,206);
+            Visible(disclosure,showDisclosure);
+            Visible(place,!connecting);
+            Set(hint.rectTransform,17,0,connecting?686:510,70);
+            hint.alignment=connecting?TextAnchor.MiddleCenter:TextAnchor.MiddleLeft;
             Visible(scan,!editing);
             Visible(target,!editing && ar.State!=ArPlacement.Phase.Starting && ar.State!=ArPlacement.Phase.Paused);
             Set(views,left,636,408,60);
             Set(target,width/2-6,354,12,12);
-            Set(scan,width/2-360,614,720,70);
+            float scanHeight=showDisclosure?126:70;
+            Set(scan,width/2-360,684-scanHeight,720,scanHeight);
             place.interactable=ar.State==ArPlacement.Phase.Ready;
             hint.text=ar.Hint;
             int count=showFps?app.Fps:0;
@@ -356,7 +376,7 @@ namespace DeskPlanner
             if(dialog) Set(dialog,(width-dialog.sizeDelta.x)/2,(720-dialog.sizeDelta.y)/2,
                            dialog.sizeDelta.x,dialog.sizeDelta.y);
             if(Time.unscaledTime>hideAt) Visible(notice,false);
-            Set(notice,width/2-275,Modal?640:560,550,51);
+            Set(notice,width/2-275,Modal?640:editing?560:490,550,51);
             Visible(bubble,editing);
             if (!editing) return;
             Camera camera=ar.Current;
@@ -393,8 +413,7 @@ namespace DeskPlanner
             field=null;
             Visible(sheet,false);
             if(dialog) { Visible(dialog,false); Destroy(dialog.gameObject); dialog=null; }
-            if (PlayerPrefs.GetInt(FirstRun,0)==0)
-            { PlayerPrefs.SetInt(FirstRun,1); PlayerPrefs.Save(); }
+
         }
         void Open(string text, float h)
         {
@@ -411,16 +430,27 @@ namespace DeskPlanner
             var t=Label(dialog,text,30,y,480,h,17,ink);
             t.lineSpacing=1.16f;
         }
+        static void OpenPrivacy() => Application.OpenURL("https://policies.google.com/privacy");
         void Privacy(float y)
         {
             Body("Для работы AR приложение использует Сервисы Google Play для AR (ARCore). Их предоставляет Google в соответствии со своей политикой конфиденциальности.",y,68);
             var link=Btn(dialog,"Политика конфиденциальности Google",29,y+70,480,42,
-                         () => Application.OpenURL("https://policies.google.com/privacy"));
+                         OpenPrivacy);
             link.GetComponentInChildren<Text>().color=green;
             link.image.color=Hex("EDF4EF");
         }
         public void ShowHelp()
         {
+            if (app.AR.Active)
+            {
+                Open("Примерка в комнате",498);
+                Body("1. Наведите камеру на свободный участок пола. Медленно перемещайте телефон и следите за препятствиями.",104,63);
+                Body("2. Проверьте зелёный контур 120 × 60 см. Нажмите «Поставить стол». Для смены места нажмите «Перенести».",172,64);
+                Body("3. Измените размер монитора и сохраните план. Для работы без камеры нажмите «3D-студия».",240,58);
+                Privacy(305);
+                Btn(dialog,"Продолжить",30,429,480,51,CloseModal,true,18);
+                return;
+            }
             Open("Поместится ли монитор 32\"?",536);
             Body("1. Сравните три размера монитора. Красная метка покажет, где экран задевает корпус ПК.",105,55);
             Body("2. Перетяните предмет по столу или сдвиньте кнопками. Поверните его двумя пальцами либо кнопками угла.",165,65);

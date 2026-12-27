@@ -80,7 +80,12 @@ namespace DeskPlanner
             Aim();
             Apply(false);
             UI.Init(this);
-            UI.Refresh();
+#if UNITY_EDITOR
+            // Only the two scripted walkthroughs intentionally start in the studio.
+            if (UnityEditor.SessionState.GetBool("DeskPlanner.Recording",false) ||
+                UnityEditor.SessionState.GetBool("DeskPlanner.RecordingRoom",false))return;
+#endif
+            AR.Begin();
         }
         void OnDestroy()
         {

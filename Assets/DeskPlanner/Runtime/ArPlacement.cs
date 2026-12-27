@@ -34,7 +34,9 @@ namespace DeskPlanner
         ARAnchor anchor;
         Transform home;
         LineRenderer outline;
-        Coroutine opening;
+        // Invalidate a pending launch without stopping shared ARSession checks.
+        int launchVersion;
+        public bool Connecting => State==Phase.Starting && !arCamera.gameObject.activeInHierarchy;
         float started;
         int placementVersion;
 
@@ -95,41 +97,51 @@ namespace DeskPlanner
             }
 #endif
             State=Phase.Starting;
-            Hint="Подключаем камеру…";
-            opening=StartCoroutine(OpenCamera());
+            room.SetActive(false);
+            tabletop.gameObject.SetActive(false);
+            Hint="Проверяем поддержку AR…";
+            StartCoroutine(OpenCamera(++launchVersion));
 #else
             Notify?.Invoke("Примерка через камеру доступна на Android с ARCore.");
 #endif
         }
 
-        IEnumerator OpenCamera()
+        IEnumerator OpenCamera(int request)
         {
+            // Let the first frame show the AR instructions before any system prompts.
             yield return null;
+            if(request!=launchVersion)yield break;
             if(XRGeneralSettings.Instance==null || !XRGeneralSettings.Instance.Manager ||
                 !XRGeneralSettings.Instance.Manager.activeLoader)
             { Fail("ARCore недоступен. Проверьте сервисы Google Play для AR."); yield break; }
+            if(ARSession.state==ARSessionState.None || ARSession.state==ARSessionState.CheckingAvailability)
+                yield return ARSession.CheckAvailability();
+            if(request!=launchVersion)yield break;
+            if(ARSession.state==ARSessionState.NeedsInstall || ARSession.state==ARSessionState.Installing)
+            {
+                Hint="Проверяем Сервисы Google Play для AR…";
+                yield return ARSession.Install();
+                if(request!=launchVersion)yield break;
+            }
+            if(ARSession.state==ARSessionState.Unsupported || ARSession.state==ARSessionState.NeedsInstall)
+            { Fail("ARCore недоступен. Открыта 3D-студия.");yield break; }
 #if UNITY_ANDROID && !UNITY_EDITOR
             if(!Permission.HasUserAuthorizedPermission(Permission.Camera))
             {
+                Hint="Разрешите доступ к камере для примерки.";
                 bool answer=false;
                 var callbacks=new PermissionCallbacks();
                 callbacks.PermissionGranted+=_=>answer=true;
                 callbacks.PermissionDenied+=_=>answer=true;
                 Permission.RequestUserPermission(Permission.Camera,callbacks);
                 float since=Time.realtimeSinceStartup;
-                while(!answer && Time.realtimeSinceStartup-since<45f)yield return null;
+                while(!answer && request==launchVersion && Time.realtimeSinceStartup-since<45f)
+                    yield return null;
+                if(request!=launchVersion)yield break;
                 if(!Permission.HasUserAuthorizedPermission(Permission.Camera))
-                { Fail("Разрешите доступ к камере в настройках Android.");yield break; }
+                { Fail("Камера недоступна. Для AR разрешите доступ в настройках Android.");yield break; }
             }
 #endif
-            if(ARSession.state==ARSessionState.None || ARSession.state==ARSessionState.CheckingAvailability)
-                yield return ARSession.CheckAvailability();
-            if(ARSession.state==ARSessionState.NeedsInstall)yield return ARSession.Install();
-            if(ARSession.state==ARSessionState.Unsupported || ARSession.state==ARSessionState.NeedsInstall)
-            { Fail("Нет поддержки ARCore или требуется обновление сервисов AR.");yield break; }
-            opening=null;
-            room.SetActive(false);
-            tabletop.gameObject.SetActive(false);
             studioCamera.gameObject.SetActive(false);
 #if UNITY_EDITOR
             // The simulation session discovers an active XR Origin on startup.
@@ -143,7 +155,6 @@ namespace DeskPlanner
         }
         void Fail(string reason)
         {
-            opening=null;
             Leave();
             Notify?.Invoke(reason);
         }
@@ -172,8 +183,7 @@ namespace DeskPlanner
         }
         public void Leave()
         {
-            if(opening!=null)StopCoroutine(opening);
-            opening=null;
+            ++launchVersion;
             ReleaseAnchor();
             planes.gameObject.SetActive(false);
             session.gameObject.SetActive(false);
