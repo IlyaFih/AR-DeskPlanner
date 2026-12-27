@@ -1,0 +1,488 @@
+using System;
+using System.Globalization;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
+
+namespace DeskPlanner
+{
+    // All coordinates are in canvas units, measured from the top left.
+    public sealed class PlannerUI : MonoBehaviour
+    {
+        Planner app;
+        Font font;
+        Sprite rounded;
+        RectTransform root, bar, studio, leave, tools, views, scan, target, arActions, actions;
+        RectTransform sheet, dialog, notice, bubble, shift, sizes, rotation;
+        Text title, spec, clearance, angle, finish, hint, tip, fps, toast, editingHint, deskHint;
+        Button contours, place, save, arSave, help;
+        readonly Button[] objects = new Button[5], inches = new Button[3],
+                          finishes = new Button[3], viewsList = new Button[3];
+        readonly string[] labels = { "Монитор", "Системный блок", "Клавиатура", "Мышь", "Стол" };
+        readonly string[] specs = { "", "22 x 44 см", "44 x 15 см", "6,8 x 11,5 см", "120 x 60 см" };
+        readonly string[] wood = { "Дуб", "Орех", "Иней" };
+        readonly int[] screens = { 24, 27, 32 };
+        readonly Color ink = Hex("123D3C"), green = Hex("06675D"), mint = Hex("CDF3DF"),
+            muted = Hex("526E6A"), line = Hex("DAE5DF"), milk = Hex("FFFEFA"),
+            bad = Hex("A93023"), white = Color.white;
+        InputField field;
+        float hideAt, width, left, right;
+        bool showFps;
+        int lastFps = -1;
+        const string FirstRun = "DeskPlanner.IntroSeen";
+        public bool Modal { get { return sheet && sheet.gameObject.activeSelf; } }
+
+        static Color Hex(string hex)
+        {
+            Color c;
+            ColorUtility.TryParseHtmlString("#" + hex, out c);
+            return c;
+        }
+
+        static Sprite Corner()
+        {
+            const int n = 64;
+            Texture2D texture = new Texture2D(n, n, TextureFormat.RGBA32, false);
+            texture.wrapMode = TextureWrapMode.Clamp;
+            for (int x = 0; x < n; x++)
+            for (int y = 0; y < n; y++)
+            {
+                float a = Mathf.Max(0, Mathf.Abs(x - 31.5f) - 8);
+                float b = Mathf.Max(0, Mathf.Abs(y - 31.5f) - 8);
+                texture.SetPixel(x, y, new Color(1, 1, 1, Mathf.Clamp01(24 - Mathf.Sqrt(a*a + b*b))));
+            }
+            texture.Apply(false, true);
+            return Sprite.Create(texture, new Rect(0,0,n,n), Vector2.one * .5f, 100, 0,
+                                 SpriteMeshType.FullRect, new Vector4(24,24,24,24));
+        }
+
+        void OnDestroy()
+        {
+            if (rounded) { Destroy(rounded.texture); Destroy(rounded); }
+            if (root) Destroy(root.gameObject);
+        }
+
+        static void Set(RectTransform r, float x, float y, float w, float h)
+        {
+            r.anchoredPosition = new Vector2(x, -y);
+            r.sizeDelta = new Vector2(w, h);
+        }
+        static void Visible(Component c, bool show)
+        {
+            if (c.gameObject.activeSelf != show) c.gameObject.SetActive(show);
+        }
+        RectTransform Node(Transform parent, string name, float x, float y, float w, float h)
+        {
+            var r = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
+            r.SetParent(parent, false);
+            r.pivot = r.anchorMin = r.anchorMax = Vector2.up;
+            Set(r, x, y, w, h);
+            return r;
+        }
+        RectTransform Box(Transform p, string name, float x, float y, float w, float h,
+                          Color color, float radius = 10, bool capture = false)
+        {
+            var r = Node(p, name, x,y,w,h);
+            var im = r.gameObject.AddComponent<Image>();
+            im.color = color;
+            im.raycastTarget = capture;
+            if (radius > 0)
+            {
+                im.sprite = rounded;
+                im.type = Image.Type.Sliced;
+                im.pixelsPerUnitMultiplier = 24f / radius;
+            }
+            return r;
+        }
+        RectTransform Card(Transform p, string name, float x, float y, float w, float h)
+        {
+            var r = Box(p, name, x,y,w,h, milk,16,true);
+            var shadow = r.gameObject.AddComponent<Shadow>();
+            shadow.effectDistance = new Vector2(0,-4);
+            shadow.effectColor = new Color(.03f,.12f,.1f,.10f);
+            return r;
+        }
+        Text Label(Transform p, string s, float x, float y, float w, float h, int pt,
+                   Color color, bool bold = false, TextAnchor align = TextAnchor.MiddleLeft)
+        {
+            var t = Node(p, "Text", x,y,w,h).gameObject.AddComponent<Text>();
+            t.font = font;
+            t.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+            t.fontSize = pt;
+            t.color = color;
+            t.alignment = align;
+            t.raycastTarget = false;
+            t.supportRichText = false;
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = Mathf.Min(12, pt);
+            t.resizeTextMaxSize = pt;
+            t.text = s;
+            return t;
+        }
+        Button Btn(Transform p, string s, float x, float y, float w, float h,
+                   Action action, bool main = false, int pt = 16)
+        {
+            var r = Box(p, s, x,y,w,h, main ? green : milk,10,true);
+            var button = r.gameObject.AddComponent<Button>();
+            button.targetGraphic = r.GetComponent<Image>();
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
+            Label(r,s,4,0,w-8,h,pt,main ? white : ink,true,TextAnchor.MiddleCenter);
+            // Planner already plays a success or warning sound for edits.
+            button.onClick.AddListener(() => action());
+            return button;
+        }
+        void Choose(Button b, bool selected)
+        {
+            b.image.color = selected ? green : Hex("EDF4EF");
+            b.GetComponentInChildren<Text>(true).color = selected ? white : ink;
+        }
+        void Stroke(Transform p, float x, float y, float w, float h, Color c)
+        {
+            Box(p,"Line",x,y,w,h,c,0);
+        }
+
+        // Small pictograms use plain geometry, independent of OS symbol fonts.
+        void Icon(Transform p, int id)
+        {
+            Transform g = Node(p,"Icon",15,10,26,26);
+            float x = id == 1 || id == 3 ? 5 : 1;
+            float y = id == 2 ? 6 : id == 4 ? 7 : id == 0 ? 3 : 1;
+            float w = 26 - x * 2, h = id == 4 ? 5 : id == 0 ? 16 : 26 - y * 2;
+            float radius = id == 3 ? 8 : 3;
+            Box(g,"Outline",x,y,w,h,ink,radius);
+            Box(g,"Inside",x+2,y+2,w-4,h-4,milk,Mathf.Max(0,radius-2));
+            if (id == 0) { Stroke(g,12,19,2,4,ink); Stroke(g,7,23,12,2,ink); }
+            if (id == 1) { Stroke(g,9,6,8,2,ink); Box(g,"Fan",9,12,8,8,ink,4); }
+            if (id == 2) { for (int i=0;i<5;i++) Stroke(g,4+4*i,10,2,2,ink); Stroke(g,7,15,12,2,ink); }
+            if (id == 3) { Stroke(g,6,11,14,2,ink); Stroke(g,12,3,2,9,ink); }
+            if (id == 4) { Stroke(g,3,12,2,11,ink); Stroke(g,21,12,2,11,ink); }
+        }
+
+        public void Init(Planner app)
+        {
+            this.app = app;
+            font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            rounded = Corner();
+            if (!EventSystem.current)
+                new GameObject("Desk input", typeof(EventSystem), typeof(InputSystemUIInputModule));
+            var go = new GameObject("DeskPlanner UI",typeof(RectTransform),typeof(Canvas),
+                                    typeof(CanvasScaler),typeof(GraphicRaycaster));
+            root = go.GetComponent<RectTransform>();
+            go.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
+            var scale = go.GetComponent<CanvasScaler>();
+            scale.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scale.referenceResolution = new Vector2(1280,720);
+            scale.matchWidthOrHeight = 1;
+            BuildBar();
+            bubble = Box(root,"Selection",0,0,180,40,ink,11);
+            tip = Label(bubble,"",8,0,164,40,16,white,true,TextAnchor.MiddleCenter);
+            BuildTools();
+            BuildViews();
+            sheet = Box(root,"Modal",0,0,1280,720,new Color(.04f,.14f,.15f,.45f),0,true);
+            notice = Box(root,"Notice",0,0,550,51,ink);
+            toast = Label(notice,"",12,0,526,51,17,white,true,TextAnchor.MiddleCenter);
+            Visible(notice,false);
+            Visible(sheet,false);
+            Refresh();
+            LateUpdate();
+            if (PlayerPrefs.GetInt(FirstRun,0) == 0) ShowHelp();
+        }
+
+        void BuildBar()
+        {
+            bar = Card(root,"Navigation",26,24,1228,64);
+            var logo = Box(bar,"Desk",12,11,42,42,ink,12);
+            Stroke(logo,8,21,26,3,mint);
+            Stroke(logo,10,24,3,8,white); Stroke(logo,29,24,3,8,white);
+            Box(logo,"Screen",13,9,16,10,white,2); Stroke(logo,20,16,2,6,white);
+            Label(bar,"DeskPlanner",65,0,150,64,23,ink,true);
+            studio = Node(bar,"Studio",210,0,150,64);
+            Stroke(studio,0,21,1,22,line);
+            Label(studio,"3D-СТУДИЯ",16,0,128,64,14,muted,true);
+            actions = Node(studio,"Actions",0,0,480,64);
+            Btn(actions,"Сбросить",0,9,113,46,ShowReset);
+            Btn(actions,"Открыть",117,9,105,46,ShowLoad);
+            save = Btn(actions,"Сохранить",230,9,119,46,ShowSave,true);
+            Btn(actions,"В комнату",356,9,124,46,ShowAR,true);
+            leave = Node(bar,"AR",340,0,144,64);
+            Btn(leave,"Выйти из AR",0,9,140,46,() => app.AR.Leave(),true);
+            var meter = Btn(bar,"FPS",0,10,83,44,() => { app.ClickSound(); showFps=!showFps; lastFps=-1; },false,14);
+            fps = meter.GetComponentInChildren<Text>();
+            fps.color = muted;
+            help = Btn(bar,"?",0,10,44,44,ShowHelp,false,21);
+            help.image.color = Hex("EDF4EF");
+        }
+
+        void BuildTools()
+        {
+            tools = Card(root,"Inspector",925,116,334,522);
+            Label(tools,"РАБОЧЕЕ МЕСТО",20,15,178,25,14,green,true);
+            Label(tools,"120 x 60 см",190,15,124,25,15,muted,false,TextAnchor.MiddleRight);
+            for(int i=0;i<5;i++)
+            {
+                int id=i;
+                objects[i]=Btn(tools,"",20+60*i,48,55,46,() => app.Select(id));
+                objects[i].name=labels[i];
+                Icon(objects[i].transform,i);
+            }
+            Stroke(tools,20,105,294,1,line);
+            title=Label(tools,"",20,114,188,38,23,ink,true);
+            spec=Label(tools,"",206,114,108,38,15,muted,false,TextAnchor.MiddleRight);
+            sizes=Node(tools,"Sizes",20,159,294,46);
+            shift=Node(tools,"Shift",20,275,294,46);
+            editingHint=Label(tools,"",20,155,294,54,16,muted);
+            deskHint=Label(tools,"Поворот всего стола",20,275,294,46,16,ink,true);
+            rotation=Node(tools,"Rotation",20,331,294,46);
+            for(int i=0;i<3;i++)
+            {
+                int index=i;
+                inches[i]=Btn(sizes,screens[i]+"\"",100*i,0,94,46,() => app.SetSize(screens[index]),false,20);
+                int step=i==0 ? -1 : i==1 ? 1 : -4;
+                var b=Btn(shift,(step>0?"+":"")+step+" см",100*i,0,94,46,() => app.Shift(step));
+                b.image.color=i==2?mint:Hex("EDF4EF");
+            }
+            var status=Box(tools,"Clearance",20,216,294,49,mint);
+            clearance=Label(status,"",12,0,270,49,16,green,true);
+            Btn(rotation,"-5°",0,0,94,46,() => app.Turn(-5)).image.color=Hex("EDF4EF");
+            angle=Label(rotation,"",98,0,98,46,16,muted,false,TextAnchor.MiddleCenter);
+            Btn(rotation,"+5°",200,0,94,46,() => app.Turn(5)).image.color=Hex("EDF4EF");
+            Stroke(tools,20,391,294,1,line);
+            Label(tools,"Столешница",20,401,165,35,17,ink,true);
+            finish=Label(tools,"",185,401,129,35,16,muted,false,TextAnchor.MiddleRight);
+            Color[] colors={Hex("DFAE77"),Hex("83553D"),Hex("CEDBD7")};
+            for(int i=0;i<3;i++)
+            {
+                int index=i;
+                var b=finishes[i]=Btn(tools,wood[i],20+i*100,450,94,48,() => app.SetFinish(index));
+                Set(b.GetComponentInChildren<Text>().rectTransform,24,0,66,48);
+                Box(b.transform,"Sample",9,16,16,16,colors[i],8);
+            }
+            arActions=Node(tools,"AR tools",14,512,306,46);
+            Btn(arActions,"Перенести",0,0,104,46,() => app.AR.ResetFloor(),false,15);
+            Btn(arActions,"Открыть",106,0,90,46,ShowLoad,false,15);
+            arSave=Btn(arActions,"Сохранить",198,0,108,46,ShowSave,true,15);
+        }
+
+        void BuildViews()
+        {
+            views=Card(root,"Views",26,636,408,60);
+            string[] names={"Спереди","Сбоку","Сверху"};
+            for(int i=0;i<3;i++)
+            {
+                int id=i;
+                viewsList[i]=Btn(views,names[i],7+i*96,7,92,46,() => app.SetView(id));
+            }
+            contours=Btn(views,"Контуры",295,7,106,46,app.ToggleContours);
+            target=Box(root,"Floor target",0,0,12,12,white,6);
+            target.gameObject.AddComponent<Outline>().effectColor=ink;
+            scan=Card(root,"Floor placement",0,610,720,70);
+            hint=Label(scan,"",17,0,510,70,17,ink,true);
+            place=Btn(scan,"Поставить стол",536,10,174,50,() => app.AR.Confirm(),true);
+        }
+
+        public void Refresh()
+        {
+            if (!root) return;
+            Layout data=app.Data;
+            Result result=app.Validation;
+            int id=app.Selected;
+            for(int i=0;i<5;i++) objects[i].image.color=i==id?mint:milk;
+            for(int i=0;i<3;i++)
+            {
+                Choose(inches[i],screens[i]==data.size);
+                Choose(finishes[i],i==data.finish);
+                Choose(viewsList[i],i==app.View);
+            }
+            Choose(contours,app.Contours);
+            specs[0]=(data.size==24?"55":data.size==27?"62":"73")+" см";
+            title.text=labels[id];
+            spec.text=specs[id];
+            finish.text=wood[data.finish];
+            Visible(sizes,id==0);
+            Visible(shift,id!=4);
+            Visible(editingHint,id!=0);
+            Visible(deskHint,id==4);
+            editingHint.text=id==3?"Оставьте свободный квадрат 20 x 20 см для движения мыши.":
+                id==4?"Измените угол стола и выберите отделку столешницы.":
+                "Перетащите предмет по столу или выберите шаг сдвига.";
+            angle.text=Mathf.RoundToInt(Mathf.DeltaAngle(0,id==4?data.yaw:data.items[id].angle))+"°";
+            clearance.text=result.message;
+            clearance.color=result.ok?green:white;
+            clearance.transform.parent.GetComponent<Image>().color=result.ok?Hex("E2F5EA"):bad;
+            string gap=result.gap.ToString("0.#",CultureInfo.InvariantCulture).Replace('.',',');
+            tip.text=!result.ok?result.message:id==0?data.size+"\"   "+gap+" см до ПК":
+                     id==3?"Зона мыши   20 x 20 см":labels[id]+"   "+specs[id];
+            bubble.GetComponent<Image>().color=result.ok?ink:bad;
+            save.interactable=arSave.interactable=result.ok;
+        }
+
+        public void Toast(string message)
+        {
+            toast.text=message;
+            hideAt=Time.unscaledTime+2.6f;
+            Visible(notice,true);
+        }
+
+        void LateUpdate()
+        {
+            if (!root) return;
+            var targetTexture=app.AR.Current.targetTexture;
+            var bounds=targetTexture?new Rect(0,0,targetTexture.width,targetTexture.height):new Rect(0,0,Screen.width,Screen.height);
+            var safe=targetTexture?bounds:Screen.safeArea;
+            float k=720f/Mathf.Max(1,bounds.height);
+            width=bounds.width*k;
+            left=Mathf.Max(24,safe.xMin*k+8);
+            right=Mathf.Min(width-24,safe.xMax*k-8);
+            var ar=app.AR;
+            bool active=ar.Active, editing=ar.CanEdit;
+            float barWidth=active?494:right-left;
+            Set(bar,left,24,barWidth,64);
+            Set(actions,barWidth-702,0,480,64);
+            Set((RectTransform)fps.transform.parent,active?207:barWidth-631,10,83,44);
+            Set((RectTransform)help.transform,active?290:barWidth-546,10,44,44);
+            Visible(studio,!active); Visible(leave,active);
+            Visible(views,!active); Visible(tools,editing); Visible(arActions,active);
+            Visible(scan,!editing);
+            Visible(target,!editing && ar.State!=ArPlacement.Phase.Starting && ar.State!=ArPlacement.Phase.Paused);
+            Set(views,left,636,408,60);
+            Set(target,width/2-6,354,12,12);
+            Set(scan,width/2-360,614,720,70);
+            place.interactable=ar.State==ArPlacement.Phase.Ready;
+            hint.text=ar.Hint;
+            int count=showFps?app.Fps:0;
+            if(lastFps!=count) { fps.text=showFps?count+" FPS":"FPS"; lastFps=count; }
+            Set(sheet,0,0,width,720);
+            if(dialog) Set(dialog,(width-dialog.sizeDelta.x)/2,(720-dialog.sizeDelta.y)/2,
+                           dialog.sizeDelta.x,dialog.sizeDelta.y);
+            if(Time.unscaledTime>hideAt) Visible(notice,false);
+            Set(notice,width/2-275,Modal?640:560,550,51);
+            Visible(bubble,editing);
+            if (!editing) return;
+            Camera camera=ar.Current;
+            float tx=right-334, ty=121;
+            if(active)
+            {
+                Vector3 edge=camera.WorldToScreenPoint(app.Table.TransformPoint(.60f,0,0));
+                if(edge.z>0)
+                {
+                    tx=Mathf.Clamp(edge.x*k+20,left,right-334);
+                    ty=Mathf.Clamp(720-edge.y*k-285,tx<left+500?98:12,134);
+                }
+            }
+            Set(tools,tx,ty,334,active?572:522);
+            int id=app.Selected;
+            float lift=id==0?.105f+(app.Data.size==24?.55f:app.Data.size==27?.62f:.73f)*.5625f:
+                       id==1?.45f:id==4?.02f:.045f;
+            Transform item=id==4?app.Table:app.Items[id];
+            Vector3 pt=camera.WorldToScreenPoint(item.TransformPoint(0,lift,0));
+            if(pt.z<=0 || pt.x<0 || pt.x>bounds.width || pt.y<0 || pt.y>bounds.height)
+            { Visible(bubble,false); return; }
+            float w=Mathf.Clamp(tip.preferredWidth+28,150,410);
+            float x=Mathf.Clamp(pt.x*k-w*.5f,left,right-w);
+            float y=Mathf.Clamp(720-pt.y*k-54,96,580);
+            if (x+w>tx-8 && x<tx+342)
+                x=tx-left>w+8?tx-w-8:tx+342;
+            Set(bubble,x,y,w,42);
+            Set(tip.rectTransform,10,0,w-20,42);
+        }
+
+        public void CloseModal()
+        {
+            if (field) field.DeactivateInputField();
+            field=null;
+            Visible(sheet,false);
+            if(dialog) { Visible(dialog,false); Destroy(dialog.gameObject); dialog=null; }
+            if (PlayerPrefs.GetInt(FirstRun,0)==0)
+            { PlayerPrefs.SetInt(FirstRun,1); PlayerPrefs.Save(); }
+        }
+        void Open(string text, float h)
+        {
+            app.ClickSound();
+            if(Modal) CloseModal();
+            Visible(sheet,true);
+            dialog=Card(sheet,"Dialog",width/2-270,(720-h)/2,540,h);
+            Label(dialog,"DESKPLANNER",30,22,280,25,14,green,true);
+            Label(dialog,text,30,51,472,47,28,ink,true);
+            Btn(dialog,"X",474,13,48,43,CloseModal,false,18).image.color=Hex("EFF4F0");
+        }
+        void Body(string text,float y,float h)
+        {
+            var t=Label(dialog,text,30,y,480,h,17,ink);
+            t.lineSpacing=1.16f;
+        }
+        void Privacy(float y)
+        {
+            Body("Для работы AR приложение использует Сервисы Google Play для AR (ARCore). Их предоставляет Google в соответствии со своей политикой конфиденциальности.",y,68);
+            var link=Btn(dialog,"Политика конфиденциальности Google",29,y+70,480,42,
+                         () => Application.OpenURL("https://policies.google.com/privacy"));
+            link.GetComponentInChildren<Text>().color=green;
+            link.image.color=Hex("EDF4EF");
+        }
+        public void ShowHelp()
+        {
+            Open("Поместится ли монитор 32\"?",536);
+            Body("1. Сравните три размера монитора. Красная метка покажет, где экран задевает корпус ПК.",105,55);
+            Body("2. Перетяните предмет по столу или сдвиньте кнопками. Поверните его двумя пальцами либо кнопками угла.",165,65);
+            Body("3. Оставьте для мыши 20 x 20 см. Выберите отделку и сохраните план. Для обзора потяните за фон.",235,65);
+            Privacy(313);
+            Btn(dialog,"К столу",30,455,480,53,CloseModal,true,18);
+        }
+        void ShowAR()
+        {
+            Open("Примерка в комнате",409);
+            Body("Освободите место. Медленно наведите камеру на пол. Проверьте зелёный контур стола и следите за препятствиями вокруг.",105,79);
+            Privacy(192);
+            Btn(dialog,"Запустить AR",30,328,480,53,() => { CloseModal(); app.AR.Begin(); },true);
+        }
+        public void ShowReset()
+        {
+            Open("Вернуть исходный комплект?",270);
+            Body("Несохранённые изменения пропадут. Ранее сохранённые планы останутся на устройстве.",105,57);
+            Btn(dialog,"Отмена",30,188,157,52,CloseModal);
+            Btn(dialog,"Сбросить",195,188,315,52,() => { CloseModal(); app.ResetPlan(); },true);
+        }
+        public void ShowSave()
+        {
+            Open("Сохранить расстановку",350);
+            Body("План останется на этом устройстве. После нового запуска AR выберите место на полу заново.",104,60);
+            var border=Box(dialog,"Plan name",30,181,480,57,green,10,true);
+            var input=Box(border,"Input",2,2,476,53,white,9,true);
+            var text=Label(input,"",13,0,450,53,19,ink);
+            text.resizeTextForBestFit=false;
+            text.horizontalOverflow=HorizontalWrapMode.Overflow;
+            var placeholder=Label(input,"Название плана",13,0,450,53,18,muted);
+            field=input.gameObject.AddComponent<InputField>();
+            field.targetGraphic=input.GetComponent<Image>();
+            field.textComponent=text;
+            field.placeholder=placeholder;
+            field.characterLimit=32;
+            field.lineType=InputField.LineType.SingleLine;
+            Btn(dialog,"Отмена",30,268,157,52,CloseModal);
+            Btn(dialog,"Сохранить",195,268,315,52,() => { if(app.Save(field.text)) CloseModal(); },true);
+        }
+        public void SetSaveName(string name) { if(field) field.text=name; }
+        public void ShowLoad() { LoadPage(0); }
+        void LoadPage(int page)
+        {
+            var names=app.Names;
+            int n=names.Count;
+            int count=Mathf.Min(6,n-page*6);
+            Open("Мои расстановки",n==0?246:157+count*59+(n>6?59:0));
+            if(n==0) Body("Пока нет сохранённых вариантов. Настройте стол и нажмите «Сохранить».",108,85);
+            for(int i=0;i<count;i++)
+            {
+                string name=names[page*6+i];
+                var b=Btn(dialog,name,30,113+59*i,480,51,() => { CloseModal(); app.Load(name); });
+                b.image.color=Hex("E5F3EA");
+            }
+            if(n>6)
+            {
+                float y=117+count*59;
+                Btn(dialog,"Назад",30,y,154,50,() => LoadPage(page-1)).interactable=page>0;
+                Label(dialog,(page+1)+" / "+((n+5)/6),188,y,164,50,17,muted,true,TextAnchor.MiddleCenter);
+                Btn(dialog,"Далее",356,y,154,50,() => LoadPage(page+1),true).interactable=(page+1)*6<n;
+            }
+        }
+    }
+}
