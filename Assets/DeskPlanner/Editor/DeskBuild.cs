@@ -175,7 +175,7 @@ namespace DeskPlanner.Editor
             Keep(graphics);
             settings.ApplyModifiedPropertiesWithoutUndo();
             PlayerSettings.bundleVersion="2.4.0";
-            PlayerSettings.Android.bundleVersionCode=9;
+            PlayerSettings.Android.bundleVersionCode=10;
             PlayerSettings.allowedAutorotateToPortrait=true;
             PlayerSettings.allowedAutorotateToPortraitUpsideDown=true;
             PlayerSettings.allowedAutorotateToLandscapeLeft=true;
