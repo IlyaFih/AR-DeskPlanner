@@ -202,9 +202,42 @@ namespace DeskPlanner.Editor
             Verify(outside.Length==0,name+" controls inside frame "+string.Join(", ",outside));
         }
 
+        static void Desktop(int model,string context)
+        {
+            var display=p.Items[0].GetComponentsInChildren<MeshRenderer>()
+                .SingleOrDefault(r=>r.enabled && r.name=="Display "+p.Data.size);
+            var props=new MaterialPropertyBlock();
+            if(display) display.GetPropertyBlock(props);
+            Verify(display && props.GetFloat("_DesktopModel")==model &&
+                (model==0 ? props.GetTexture("_Desktop")==null :
+                    props.GetTexture("_Desktop") && props.GetTexture("_DesktopLabels")),context+" monitor desktop "+model);
+        }
+
+        static IEnumerator DesktopView(int model,string name)
+        {
+            var original=JsonUtility.ToJson(p.Data);
+            p.SetSize(32); yield return null;
+            Verify(p.Data.size==32 && p.Validation.ok,name+" resized monitor");
+            Desktop(model,name+" resize");
+            // Fold the real inspector so its selection label does not cover the screen.
+            p.Select(1); p.Orbit(-10f,13f);
+            Click("Скрыть"); yield return null; yield return null;
+            Snap(name);
+            Click("Настроить"); yield return null;
+            p.SetView(0);
+            Verify(p.SetMonitorArm(true),name+" attach monitor arm");
+            yield return null;
+            Desktop(model,name+" arm");
+            p.Undo(); yield return null;
+            p.Undo(); yield return null;
+            Verify(original==JsonUtility.ToJson(p.Data),name+" original stand and size restored");
+            Desktop(model,name+" undo monitor changes");
+        }
+
         static void Model(int model,string name,Vector3 expected)
         {
             Verify(!p.UI.Modal && p.Data.pcModel==model && p.Data.PcName==name && p.Selected==1,name+" selected");
+            Desktop(model,name);
             Verify(p.Validation.ok && !p.Data.pcOnFloor && p.Data.pcVesa==0,name+" on desk");
             var item=p.Items[1];
             var collider=item.GetComponent<BoxCollider>();
@@ -325,6 +358,7 @@ namespace DeskPlanner.Editor
 
         static void Mounted(int pitch)
         {
+            Desktop(1,"VESA "+pitch);
             Verify(!p.UI.Modal && p.Data.pcModel==1 && p.Data.pcVesa==pitch && p.Validation.ok,
                 "VESA "+pitch+" selected, valid");
             var item=p.Items[1];
@@ -376,9 +410,12 @@ namespace DeskPlanner.Editor
             Model(2,"Repka 5 Mini-ITX",MiniSize);
             Pose(2,0,true,false);
             Snap("mini-start");
+            var miniScreen=DesktopView(2,"desktop-mini");
+            while(miniScreen.MoveNext()) yield return miniScreen.Current;
             Click("Модель ПК"); yield return null;
             Click("Repka Pi 5"); yield return null; yield return null;
             Verify(p.UI.Modal && original==JsonUtility.ToJson(p.Data),"preview does not edit Mini-ITX");
+            Desktop(2,"Pi preview retains Mini-ITX");
             Snap("pi",true);
             Size(true); yield return null; yield return null;
             Snap("pi-portrait");
@@ -386,8 +423,11 @@ namespace DeskPlanner.Editor
             Click("Применить"); yield return null; yield return null;
             Model(1,"Repka Pi 5",new Vector3(89,21,58));
             Snap("pi-desk");
+            var piScreen=DesktopView(1,"desktop-pi");
+            while(piScreen.MoveNext()) yield return piScreen.Current;
             Click("Отменить"); yield return null;
             Verify(original==JsonUtility.ToJson(p.Data) && p.CanRedo,"undo restores original Mini-ITX");
+            Desktop(2,"undo Pi");
             Click("Повторить"); yield return null;
             Model(1,"Repka Pi 5",new Vector3(89,21,58));
             Click("Крупный план"); yield return null; yield return null;

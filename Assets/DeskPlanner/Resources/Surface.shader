@@ -5,6 +5,9 @@ Shader "DeskPlanner/Surface"
         _Wood ("Wood (sRGB)", Vector) = (0.87, 0.675, 0.463, 1)
         _Room ("Studio", Float) = 0
         _Conflict ("Intersection", Range(0,1)) = 0
+        _DesktopModel ("PC model", Float) = 0
+        [NoScaleOffset] _Desktop ("Repka OS wallpaper", 2D) = "black" {}
+        [NoScaleOffset] _DesktopLabels ("Monitor labels", 2D) = "black" {}
         [HideInInspector] _Src ("Source blend", Float) = 1
         [HideInInspector] _Dst ("Destination blend", Float) = 0
         [HideInInspector] _Depth ("Write depth", Float) = 1
@@ -25,6 +28,8 @@ Shader "DeskPlanner/Surface"
 
             float4 _Wood;
             float _Room, _Conflict;
+            float _DesktopModel;
+            sampler2D _Desktop, _DesktopLabels;
             struct Input
             {
                 float4 vertex : POSITION;
@@ -81,7 +86,20 @@ Shader "DeskPlanner/Surface"
                     alpha = .31*(1-smoothstep(.48,1,max(r.x,r.y)));
                     c = float3(.016,.039,.048);
                 }
-                else if (k > 4.5) c = landscape(i.uv.xy);
+                else if (k > 4.5)
+                {
+                    if (_DesktopModel < .5) c = landscape(i.uv.xy);
+                    else
+                    {
+                        // Pi 5 occupies the upper half of the label atlas, Mini-ITX the lower.
+                        float2 labelUV = float2(i.uv.x, i.uv.y*.5 + (_DesktopModel < 1.5 ? .5 : 0));
+                        fixed4 label = tex2D(_DesktopLabels, labelUV);
+                        c = lerp(tex2D(_Desktop, i.uv.xy).rgb, label.rgb, label.a);
+                        #ifndef UNITY_COLORSPACE_GAMMA
+                        c = LinearToGammaSpace(c);
+                        #endif
+                    }
+                }
                 else if (k > 3.5) c = float3(.28,.92,.79);
                 else if (_Room > .5)
                 {

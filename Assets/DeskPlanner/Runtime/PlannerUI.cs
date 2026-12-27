@@ -609,7 +609,8 @@ namespace DeskPlanner
             if(active || folded || stacked || Modal || app.View>=3 || notice.gameObject.activeSelf)
             { Visible(bubble,false); return; }
             int id=app.Selected;
-            float lift=id==0?.105f+(app.Data.size==24?.55f:app.Data.size==27?.62f:.73f)*.5625f:
+            float screenWidth=(float)Furniture.DisplayWidth(app.Data.size);
+            float lift=id==0?.105f+screenWidth*.5625f:
                        id==1?app.Data.Mm(1,2)*.001f:id==4?.02f:id>=5?1f:.045f;
             Transform item=id==4?app.Table:app.ItemTransform(id);
             Vector3 anchor=id==1 && app.Data.pcVesa==0
@@ -622,6 +623,28 @@ namespace DeskPlanner
             float w=Mathf.Clamp(tip.preferredWidth+28,150,410);
             float x=Mathf.Clamp(pt.x*k-w*.5f,left,right-346-w);
             float y=Mathf.Clamp(height-pt.y*k-54,top+74,bottom-110);
+            if(app.Data.pcModel!=0)
+            {
+                // Keep the entire monitor visible, including the logo, at any studio angle.
+                // The inspector still identifies the selection if no nearby label fits.
+                Rect screen=new Rect();
+                for(int corner=0;corner<4;corner++)
+                {
+                    var world=app.Items[0].TransformPoint((corner%2-.5f)*screenWidth,
+                        .105f+(corner/2)*screenWidth*.5625f,-.018f);
+                    Vector3 pixel=ar.Current.WorldToScreenPoint(world);
+                    float sx=pixel.x*k, sy=height-pixel.y*k;
+                    if(corner==0)screen=new Rect(sx,sy,0,0);
+                    else screen=Rect.MinMaxRect(Mathf.Min(screen.xMin,sx),Mathf.Min(screen.yMin,sy),
+                        Mathf.Max(screen.xMax,sx),Mathf.Max(screen.yMax,sy));
+                }
+                if(screen.Overlaps(new Rect(x-6,y-6,w+12,54)))
+                {
+                    if(pt.x*k>=screen.xMax && screen.xMax+6+w<=right-346)x=screen.xMax+6;
+                    else if(pt.x*k<=screen.xMin && screen.xMin-6-w>=left)x=screen.xMin-6-w;
+                    else { Visible(bubble,false);return; }
+                }
+            }
             Set(bubble,x,y,w,42);
             Set(tip.rectTransform,10,0,w-20,42);
         }

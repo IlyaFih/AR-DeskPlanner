@@ -39,6 +39,7 @@ namespace DeskPlanner
         readonly List<RaycastResult> uiHits=new List<RaycastResult>();
         readonly List<MeshRenderer> studioParts=new List<MeshRenderer>(16);
         MaterialPropertyBlock block;
+        Texture2D desktop, desktopLabels;
         Material outlineMat;
         AudioSource speaker;
         AudioClip tap, correct, warning;
@@ -127,6 +128,8 @@ namespace DeskPlanner
             orientation=Screen.orientation;
             baseVerticalSpan=2f*Mathf.Tan(AR.studioCamera.fieldOfView*Mathf.Deg2Rad*.5f);
             block=new MaterialPropertyBlock();
+            desktop=Resources.Load<Texture2D>("RepkaDesktop");
+            desktopLabels=Resources.Load<Texture2D>("DesktopLabels");
             speaker=gameObject.AddComponent<AudioSource>();
             speaker.playOnAwake=false;
             tap=Tone(620,450,.095f); correct=Tone(760,1030,.13f); warning=Tone(235,110,.18f);
@@ -700,7 +703,16 @@ namespace DeskPlanner
                 }
                 item.SetLocalPositionAndRotation(pos,rot);
                 bool error=(Validation.mask&(1<<i))!=0;
+                block.Clear();
                 block.SetFloat("_Conflict",error?1:0);
+                // Apply the committed model to the screen in both AR and the studio.
+                // Reapplying here also covers undo, loading plans and rebuilding the monitor.
+                if(i==0 && Data.pcModel!=0 && desktop && desktopLabels)
+                {
+                    block.SetFloat("_DesktopModel",Data.pcModel);
+                    block.SetTexture("_Desktop",desktop);
+                    block.SetTexture("_DesktopLabels",desktopLabels);
+                }
                 foreach(var r in item.GetComponentsInChildren<MeshRenderer>(true))r.SetPropertyBlock(block);
                 var l=outlines[i];
                 l.enabled=item.gameObject.activeSelf && (error||Selected==i||Contours);

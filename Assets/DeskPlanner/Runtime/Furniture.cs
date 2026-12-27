@@ -391,7 +391,7 @@ namespace DeskPlanner
             Part.Shadow(root, 1, 1);
         }
 
-        static double DisplayWidth(int size) => size == 32 ? .73 : size == 27 ? .62 : .55;
+        internal static double DisplayWidth(int size) => size == 32 ? .73 : size == 27 ? .62 : .55;
 
         public static void Monitor(Transform root, int size, bool arm = false)
         {
