@@ -114,7 +114,7 @@ namespace DeskPlanner.Editor
             ar.anchors=rig.AddComponent<ARAnchorManager>();
             app.Table=ar.tabletop=Node("Workstation • 120 x 60 cm",app.transform).transform;
             app.Desk=Node("Desk",app.Table).transform;
-            var initial=new Layout();
+            var initial=Layout.NewPlan();
             app.Items=new Transform[4];
             var names=new[]{"Monitor","Computer","Keyboard","Mouse"};
             for(int i=0;i<4;i++)
@@ -127,11 +127,12 @@ namespace DeskPlanner.Editor
             Box(app.Items[0],new Vector3(.24f,.018f,.18f),.009f);
             Box(app.Items[0],new Vector3(.04f,.087f,.04f),.0615f);
             Box(app.Items[0],new Vector3(.55f,.309375f,.036f),.2596875f);
-            Box(app.Items[1],new Vector3(.22f,.45f,.44f),.225f);
+            Box(app.Items[1],new Vector3(initial.CaseMm(0),initial.CaseMm(2),initial.CaseMm(1))*.001f,
+                initial.CaseMm(2)*.0005f);
             Box(app.Items[2],new Vector3(.44f,.032f,.15f),.016f);
             Box(app.Items[3],new Vector3(.068f,.04f,.115f),.02f);
             // Persist a scene preview with named submeshes. Runtime geometry uses the same generator.
-            Furniture.Build(app.Desk,app.Items,ar.room.transform,24,0);
+            Furniture.Build(app.Desk,app.Items,ar.room.transform,24,0,initial.pcModel,initial.pcOpen);
             if(!AssetDatabase.IsValidFolder(Models))AssetDatabase.CreateFolder("Assets/DeskPlanner","Preview");
             int id=0;
             foreach(var root in new[]{app.Table,ar.room.transform})
@@ -173,8 +174,8 @@ namespace DeskPlanner.Editor
             Keep(Shader.Find("UI/DefaultETC1"));
             Keep(graphics);
             settings.ApplyModifiedPropertiesWithoutUndo();
-            PlayerSettings.bundleVersion="2.3.1";
-            PlayerSettings.Android.bundleVersionCode=8;
+            PlayerSettings.bundleVersion="2.4.0";
+            PlayerSettings.Android.bundleVersionCode=9;
             PlayerSettings.allowedAutorotateToPortrait=true;
             PlayerSettings.allowedAutorotateToPortraitUpsideDown=true;
             PlayerSettings.allowedAutorotateToLandscapeLeft=true;
