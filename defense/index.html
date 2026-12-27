@@ -2,7 +2,7 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AR Desk Planner — защита проекта</title>
+<title>DeskPlanner — планирование рабочего места в Unity и AR Foundation</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#071e1e;font:24px/1.35 "Segoe UI",sans-serif;overflow:hidden}
@@ -13,21 +13,26 @@ section.dark{background:var(--ink);color:var(--paper)}
 .dark .label,.dark strong{color:var(--mint)}
 h1,h2,h3,p{margin:0}
 h1,h2{font-weight:620;letter-spacing:-1.6px;line-height:1.09}
-h1{font-size:62px;margin:100px 0 38px;max-width:535px}
+h1{font-size:53px;margin:0 0 35px;max-width:460px}
 h2{font-size:47px;margin:22px 0 40px}
 h3{font-size:29px;font-weight:620;margin:12px 0}
 p+p{margin-top:22px}
-img{width:100%;display:block}
-.hero{position:absolute;inset:0 0 0 auto;width:622px;height:720px;object-fit:cover;object-position:58% center}
+img{width:100%;display:block;aspect-ratio:16/9;object-fit:contain;cursor:zoom-in}
+img:focus-visible{outline:4px solid #179984;outline-offset:3px}
+.hero{display:grid;grid-template-columns:425px 700px;gap:35px;align-items:center;margin-top:89px}
+.hero p{font-size:24px}
+.hero small{color:#c3dad5}
 .pair,.split{display:grid;grid-template-columns:1fr 1fr;gap:32px;align-items:start}
 .split{grid-template-columns:370px 1fr;gap:44px;align-items:center}
 small{font-size:18px;display:block;margin-top:11px}
 .pair p{font-size:22px}
 strong{color:#10796b;font-weight:650}
-a{background:var(--mint);display:inline-block;color:var(--ink);font-weight:620;text-decoration:none;padding:14px 21px;border-radius:4px;margin-top:30px;font-size:21px}
+dialog{border:none;background:#071e1e;padding:0;max-width:100vw;max-height:100vh}
+dialog::backdrop{background:#071e1e}
+dialog img{width:min(100vw,177.7778vh);cursor:zoom-out}
 nav{position:absolute;bottom:20px;left:60px;display:flex;align-items:center;gap:11px;background:var(--ink);padding:3px 4px;color:var(--paper);border-radius:8px;font-size:17px}
 button{font:23px "Segoe UI";cursor:pointer;color:var(--mint);border:0;background:transparent;width:46px;height:37px}
-button:hover,a:hover{background:#d4f7e6;color:var(--ink)}
+button:hover{background:#d4f7e6;color:var(--ink)}
 button:disabled{opacity:.3;cursor:default}
 .value{display:block;font-size:72px;line-height:1.1;margin-bottom:15px;letter-spacing:-2px}
 table{border-collapse:collapse;width:100%;font-size:23px}
@@ -35,30 +40,34 @@ th,td{text-align:right;padding:13px 0;border-bottom:1px solid #aac1b9}
 th{font-size:17px;font-weight:600}
 th:first-child,td:first-child{text-align:left}
 .rule{border-top:1px solid #79a49c;padding-top:18px}
-.note{margin-top:43px;max-width:1070px;font-size:23px}
+.note{margin-top:37px;max-width:1115px;font-size:23px}
+.demo{margin:23px 0 0 215px;text-align:right;font-size:19px;color:#c3dad5}
 </style>
 <main>
 <section class="dark">
-  <img class="hero" src="cover.png" alt="Модель компьютерного рабочего места в 3D-редакторе">
-  <div class="label">AR Desk Planner</div>
-  <h1>Поместится ли монитор 32″ рядом с компьютером?</h1>
-  <p style="width:485px">Проверим расстановку до покупки на модели стола <strong>120 × 60 см</strong>.</p>
-  <small style="margin-top:65px">3D-редактор в Google Chrome</small>
+  <div class="label">DeskPlanner</div>
+  <div class="hero">
+    <div><h1>Поместится ли монитор 32″ рядом с компьютером?</h1>
+      <p>Перед покупкой проверим, как разместить технику на столе <strong>120 × 60 см</strong>.</p>
+      <small style="margin-top:33px">Unity 6.6 и AR Foundation 6.6</small>
+    </div>
+    <div><img src="side.png" alt="Трёхмерная модель рабочего места в Unity"><small>Иллюстрации построены по 3D-моделям сцены Unity и результатам расчёта на C#.</small></div>
+  </div>
 </section>
 <section hidden>
   <div class="label">Задача пользователя</div>
   <h2>Хватит ли места и на столе, и в комнате?</h2>
   <div class="split">
-    <div><p><strong>На столе</strong> редактор проверяет опоры, края и пересечения техники. Для мыши учитывает рабочую зону 20 × 20 см.</p>
-    <p><strong>В комнате</strong> режим AR на Android предназначен для примерки стола в натуральную величину. Расстояния до стен и мебели человек оценивает сам.</p></div>
-    <div><img src="top.png" alt="Вид сверху на контуры оборудования"><small>Вид сверху в Chrome. Виртуальный интерьер.</small></div>
+    <div><p><strong>На столе</strong> покупателю важно оставить место для рук. Редактор проверяет опоры техники и свободную зону для мыши размером 20 × 20 см.</p>
+    <p><strong>В комнате</strong> AR позволяет примерить стол в масштабе 1:1 и осмотреть его с разных сторон. Расстояния до стен и мебели человек оценивает сам.</p></div>
+    <div><img src="top.png" alt="Вид сверху на расстановку оборудования"><small>Вид сверху в виртуальном кабинете.</small></div>
   </div>
 </section>
 <section hidden>
   <div class="label">Сравнение моделей</div>
-  <h2>По центру стола помещается экран до 27″</h2>
+  <h2>По центру помещаются модели 24″ и 27″</h2>
   <div class="split">
-    <div><p>До корпуса справа от центра стола остаётся 35 см. Вычтем половину ширины дисплея.</p>
+    <div><p>От центра стола до корпуса ПК остаётся 35 см. Чтобы найти зазор, вычтем половину ширины дисплея.</p>
       <table><thead><tr><th>Диагональ</th><th>Ширина</th><th>Зазор</th></tr></thead>
       <tbody><tr><td>24″</td><td>55 см</td><td>7,5 см</td></tr>
       <tr><td>27″</td><td>62 см</td><td>4 см</td></tr>
@@ -69,45 +78,55 @@ th:first-child,td:first-child{text-align:left}
   </div>
 </section>
 <section hidden class="dark">
-  <div class="label">Демонстрация в Chrome</div>
+  <div class="label">Расстановка в модели Unity</div>
   <h2>Для 32″ достаточно сдвинуть экран влево</h2>
   <div class="pair">
     <div><img src="conflict.png" alt="Красная подсветка пересечения"><h3>По центру</h3><p>Перекрытие 1,5 см. Сохранение недоступно.</p></div>
     <div><img src="fixed.png" alt="Исправленный вариант с зазором 2,5 сантиметра"><h3>После сдвига на 4 см</h3><p>Зазор <strong>2,5 см</strong>. Теперь вариант можно сохранить.</p></div>
   </div>
-  <a style="float:right;margin-top:14px" target="_blank" rel="noopener" href="../web/index.html">Открыть 3D-редактор ↗</a>
+  <p class="demo">В приложении сохраним план, сбросим расстановку и откроем его снова.</p>
 </section>
 <section hidden>
-  <div class="label">Архитектура</div>
-  <h2>Два режима используют одну расстановку</h2>
+  <div class="label">Архитектура Unity</div>
+  <h2>Одна расстановка для студии и комнаты</h2>
   <div class="pair">
-    <div class="rule"><h3>Android и ARCore</h3><p>Камера помогает найти горизонтальную плоскость. Пользователь выбирает точку на полу. Один якорь задаёт положение всего рабочего места.</p></div>
-    <div class="rule"><h3>Chrome и WebGL</h3><p>В браузере камера телефона не нужна. Пользователь осматривает виртуальный кабинет, перемещает технику и выбирает отделку.</p></div>
+    <div class="rule"><h3>Студия в Unity</h3><p>Пользователь двигает и поворачивает технику, меняет диагональ и отделку. Приложение хранит координаты относительно стола. Они сохраняются на устройстве вместе с именем плана.</p></div>
+    <div class="rule"><h3>AR Foundation и ARCore</h3><p>На Android система ищет горизонтальную поверхность. Пользователь наводит камеру на пол и нажимает «Поставить стол». Один якорь задаёт положение всей группы предметов.</p></div>
   </div>
-  <div class="note rule"><h3>Общий модуль расчёта</h3><p>Опора, стойка и дисплей занимают разные объёмы. Алгоритм сначала сравнивает их высоты, затем проверяет пересечение повёрнутых прямоугольников. Положение предметов сохраняется относительно стола.</p></div>
+  <div class="note rule"><h3>Почему клавиатуру можно задвинуть под экран</h3><p>Модуль Layout на C# проверяет основание, стойку и дисплей по отдельности. Для деталей, которые занимают одну высоту, он сравнивает проекции на четыре горизонтальные оси. Так алгоритм учитывает и поворот предметов.</p></div>
 </section>
 <section hidden class="dark">
   <div class="label">Проверка результата</div>
   <h2>Что удалось проверить на компьютере</h2>
   <div class="pair">
-    <div class="rule"><strong class="value">14 из 14</strong><h3>Автотесты прошли</h3><p>Проверены зазоры, повороты, края стола, зона мыши, выбор объектов и сохранение данных.</p><p>В Chrome после перезагрузки восстановился вариант с зазором 2,5 см.</p></div>
-    <div class="rule"><strong class="value">30 кадр/с</strong><h3>Цель для Android</h3><p>Пакет APK собран. На смартфоне приложение пока не запускали. Частота кадров и устойчивость привязки неизвестны.</p><p>Испытаний с людьми не было. Следующий этап — минимум пять участников, замер времени и анкеты SUS и SSQ.</p></div>
+    <div class="rule"><strong class="value">14 из 14</strong><h3>Автотесты C# прошли</h3><p>Проверены зазоры, повороты, края стола, зона мыши и обработка некорректных данных.</p><p>При исходном смещении клавиатуры на 6 см влево она занимала 1 см зоны мыши. Сдвиг на 8 см оставил между ними 1 см.</p></div>
+    <div class="rule"><strong class="value">30 кадр/с</strong><h3>Цель для Android</h3><p>APK собран и проверен по подписи и составу. На смартфоне частоту кадров и устойчивость привязки к полу не измеряли.</p><p>Испытания с людьми не проводились. Показатели времени прохождения и результаты анкет SUS и SSQ отсутствуют.</p></div>
   </div>
 </section>
 <section hidden>
   <div class="label">План распределения задач</div>
-  <h2>Два направления работы</h2>
+  <h2>Кто за что отвечает</h2>
   <div class="pair">
-    <div class="rule"><h3>IlyaFih</h3><p>Сеанс ARCore, выбор плоскости, геометрические проверки, сохранение проекта и сборка Android.</p></div>
-    <div class="rule"><h3>SavNikita</h3><p>Модели оборудования и комнаты, отображение сцены, материалы, управление и подсказки.</p></div>
+    <div class="rule"><h3>IlyaFih</h3><p>Размещение сцены через AR Foundation, расчёт пересечений, сохранение плана и сборка для Android.</p></div>
+    <div class="rule"><h3>SavNikita</h3><p>Модели мебели и техники, материалы, интерфейс Unity, управление жестами и звуковая обратная связь.</p></div>
   </div>
   <p class="note">Исходные файлы подготовлены с помощью OpenAI Codex. Автоматические изменения в локальной истории Git отмечены именем Codex. Личный вклад студентов ещё предстоит подтвердить.</p>
   <p class="note rule"><strong>Следующий шаг</strong> — проверить примерку на смартфоне и добавить ввод размеров техники по паспорту конкретной модели.</p>
 </section>
 <nav aria-label="Слайды"><button id="prev" aria-label="Назад">←</button><span id="counter" aria-live="polite"></span><button id="next" aria-label="Вперёд">→</button></nav>
 </main>
+<dialog aria-label="Увеличенный снимок"><img alt=""></dialog>
 <script>
 const slides=[...document.querySelectorAll('section')], prev=document.getElementById('prev'), next=document.getElementById('next');
+const viewer=document.querySelector('dialog'), full=viewer.querySelector('img');
+document.querySelectorAll('section img').forEach(image=>{
+  image.tabIndex=0;
+  image.setAttribute('role','button');
+  image.title='Увеличить изображение';
+  image.onclick=()=>{full.src=image.src;full.alt=image.alt;viewer.showModal()};
+  image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();image.click()}};
+});
+viewer.onclick=()=>viewer.close();
 let i=0;
 function show(n){
   i=Math.max(0,Math.min(slides.length-1,n));
@@ -118,6 +137,7 @@ function show(n){
 function fit(){document.querySelector('main').style.setProperty('--zoom',Math.min(innerWidth/1280,innerHeight/720))}
 prev.onclick=()=>show(i-1);next.onclick=()=>show(i+1);
 window.onkeydown=e=>{
+  if(viewer.open)return;
   const to={ArrowLeft:i-1,ArrowRight:i+1,PageUp:i-1,PageDown:i+1,Home:0,End:slides.length-1}[e.key];
   if(to!==undefined){e.preventDefault();show(to)}
 };
