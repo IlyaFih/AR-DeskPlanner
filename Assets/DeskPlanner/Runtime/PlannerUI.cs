@@ -164,6 +164,10 @@ namespace DeskPlanner
             this.app = app;
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             rounded = Corner();
+#if UNITY_ANDROID && !UNITY_EDITOR
+            var uiShader=Graphic.defaultGraphicMaterial.shader;
+            Debug.Log($"DeskPlanner: Canvas={uiShader.name} supported={uiShader.isSupported}, font={font.name}");
+#endif
             if (!EventSystem.current)
                 new GameObject("Desk input", typeof(EventSystem), typeof(InputSystemUIInputModule));
             var go = new GameObject("DeskPlanner UI",typeof(RectTransform),typeof(Canvas),

@@ -151,6 +151,34 @@ namespace DeskPlanner.Editor
             Debug.Log("DeskPlanner: scene created, preview objects = "+id+", GUID = "+AssetDatabase.AssetPathToGUID(ScenePath));
         }
 
+        // The entire Canvas is created at runtime. The scene dependency walk
+        // cannot see the materials used by Graphic, Text and InputField.
+        [MenuItem("DeskPlanner/Prepare Android UI")]
+        public static void PrepareAndroidUI()
+        {
+            var settings=new SerializedObject(GraphicsSettings.GetGraphicsSettings());
+            var includes=settings.FindProperty("m_AlwaysIncludedShaders");
+            if(includes==null)throw new BuildFailedException("Missing Always Included Shaders setting.");
+            void Keep(Shader shader)
+            {
+                if(!shader)throw new BuildFailedException("Required Canvas shader not found.");
+                for(int i=0;i<includes.arraySize;i++)
+                    if(includes.GetArrayElementAtIndex(i).objectReferenceValue==shader)return;
+                int index=includes.arraySize++;
+                includes.GetArrayElementAtIndex(index).objectReferenceValue=shader;
+            }
+            var graphics=UnityEngine.UI.Graphic.defaultGraphicMaterial.shader;
+            Keep(Shader.Find("UI/Default"));
+            Keep(Shader.Find("UI/Default Font"));
+            Keep(Shader.Find("UI/DefaultETC1"));
+            Keep(graphics);
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            PlayerSettings.bundleVersion="2.1.1";
+            PlayerSettings.Android.bundleVersionCode=4;
+            AssetDatabase.SaveAssets();
+            Debug.Log($"DeskPlanner: Android UI ready. Canvas={graphics.name}, included={includes.arraySize}");
+        }
+
         [MenuItem("DeskPlanner/Build Android APK")]
         public static void Android()
         {
@@ -164,8 +192,7 @@ namespace DeskPlanner.Editor
             if(!config || !config.Manager || !config.Manager.activeLoaders.AnyLoader())
                 throw new BuildFailedException("Enable Google ARCore in XR Plug-in Management > Android.");
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,"ru.deskplanner.unity");
-            PlayerSettings.bundleVersion="2.1";
-            PlayerSettings.Android.bundleVersionCode=3;
+            PrepareAndroidUI();
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android,ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures=AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel26;

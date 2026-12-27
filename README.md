@@ -1,4 +1,4 @@
-# DeskPlanner 2.1 · Unity и AR Foundation
+# DeskPlanner 2.1.1 · Unity и AR Foundation
 
 На Android приложение открывает примерку в AR автоматически. После разрешения на использование камеры наведите её на пол и дождитесь зелёного контура. Чтобы работать без камеры, нажмите **3D-студия**. При отказе в доступе к камере или отсутствии поддержки ARCore приложение само перейдёт в студию.
 
@@ -31,6 +31,8 @@
 ## Сборка и примерка на Android
 
 В File → Build Profiles выберите Android. В Project Settings → XR Plug-in Management на вкладке Android должен быть активен Google ARCore. Команда **DeskPlanner → Build Android APK** создаёт `Builds/DeskPlanner-Unity.apk` для ARM64 с IL2CPP и OpenGL ES 3. Минимальный уровень Android API равен 26. Идентификатор приложения — `ru.deskplanner.unity`.
+
+В версии 2.1.1 шейдеры интерфейса закреплены в **Project Settings → Graphics → Always Included Shaders**. Меню и подписи создаются в коде при запуске. Для них требуются `UI/Default`, `UI/Default Font` и `UI/DefaultETC1`. Если сбросили настройки проекта, выберите **DeskPlanner → Prepare Android UI** перед **Build And Run**. Команда сборки APK из меню DeskPlanner выполняет это сама.
 
 Для примерки нужен [смартфон с поддержкой ARCore](https://developers.google.com/ar/devices) и актуальными Сервисами Google Play для AR. В 3D-студии доступен тот же редактор без камеры.
 
