@@ -36,10 +36,17 @@ namespace DeskPlanner
         LineRenderer outline;
         Coroutine opening;
         float started;
+        int placementVersion;
 
         void Awake()
         {
             home=tabletop.parent;
+#if UNITY_EDITOR
+            // The simulation environment stays loaded between AR sessions.
+            // Only its own pass should draw it, never the studio camera.
+            studioCamera.cullingMask &= ~LayerMask.GetMask("XR Simulation");
+#endif
+            anchors.trackablesChanged.AddListener(OnAnchorsChanged);
             var target=new GameObject("Floor preview 120 x 60");
             target.transform.SetParent(transform,false);
             outline=target.AddComponent<LineRenderer>();
@@ -54,12 +61,39 @@ namespace DeskPlanner
             outline.enabled=false;
             Hint="";
         }
-        void OnDestroy() { if(outline && outline.sharedMaterial) Destroy(outline.sharedMaterial); }
+        void OnDestroy()
+        {
+            placementVersion++;
+            if(anchors)anchors.trackablesChanged.RemoveListener(OnAnchorsChanged);
+            if(outline && outline.sharedMaterial)Destroy(outline.sharedMaterial);
+        }
+
+        void OnAnchorsChanged(ARTrackablesChangedEventArgs<ARAnchor> changes)
+        {
+            if(!anchor)return;
+            foreach(var removed in changes.removed)
+            {
+                if(removed.Key!=anchor.trackableId)continue;
+                // The manager will destroy the old anchor, so detach our content first.
+                anchor=null;
+                ResetFloor();
+                Notify?.Invoke("Привязка потеряна. Выберите место заново.");
+                break;
+            }
+        }
 
         public void Begin()
         {
             if(Active)return;
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID || UNITY_EDITOR
+#if UNITY_EDITOR
+            if (XRGeneralSettings.Instance == null || !XRGeneralSettings.Instance.Manager ||
+                !(XRGeneralSettings.Instance.Manager.activeLoader is UnityEngine.XR.Simulation.SimulationLoader))
+            {
+                Notify?.Invoke("Для проверки на ПК включите XR Simulation.");
+                return;
+            }
+#endif
             State=Phase.Starting;
             Hint="Подключаем камеру…";
             opening=StartCoroutine(OpenCamera());
@@ -97,8 +131,14 @@ namespace DeskPlanner
             room.SetActive(false);
             tabletop.gameObject.SetActive(false);
             studioCamera.gameObject.SetActive(false);
+#if UNITY_EDITOR
+            // The simulation session discovers an active XR Origin on startup.
+            planes.gameObject.SetActive(true);
+            session.gameObject.SetActive(true);
+#else
             session.gameObject.SetActive(true);
             planes.gameObject.SetActive(true);
+#endif
             ResetFloor();
         }
         void Fail(string reason)
@@ -109,10 +149,16 @@ namespace DeskPlanner
         }
         void ReleaseAnchor()
         {
+            placementVersion++;
             tabletop.SetParent(home,false);
             tabletop.localPosition=Vector3.zero;
-            if(anchor!=null) Destroy(anchor.gameObject);
+            var previous=anchor;
             anchor=null;
+            if(previous)
+            {
+                if(!anchors.isActiveAndEnabled || !anchors.TryRemoveAnchor(previous))
+                    Destroy(previous.gameObject);
+            }
             floor=null;
             outline.enabled=false;
         }
@@ -137,12 +183,37 @@ namespace DeskPlanner
             State=Phase.Studio;
             Hint="";
         }
-        public void Confirm()
+        public async void Confirm()
         {
             if(State!=Phase.Ready || !floor || floor.trackingState!=TrackingState.Tracking ||
                 ARSession.state!=ARSessionState.SessionTracking)return;
-            anchor=anchors.AttachAnchor(floor,pose);
-            if(!anchor) { Notify?.Invoke("Не удалось закрепить стол. Выберите другое место.");return; }
+            // Keep a world anchor at the hit pose even if the plane is later merged or removed.
+            int version=++placementVersion;
+            State=Phase.Starting;
+            Hint="Закрепляем стол…";
+            outline.enabled=false;
+            ARAnchor created=null;
+            try
+            {
+                var result=await anchors.TryAddAnchorAsync(pose);
+                if(result.status.IsSuccess())created=result.value;
+            }
+            catch(System.Exception e)
+            {
+                Debug.LogWarning("DeskPlanner: anchor unavailable. "+e.Message);
+            }
+            if(!this || version!=placementVersion)
+            {
+                if(created)Destroy(created.gameObject);
+                return;
+            }
+            if(!created)
+            {
+                ResetFloor();
+                Notify?.Invoke("Не удалось закрепить стол. Выберите другое место.");
+                return;
+            }
+            anchor=created;
             tabletop.SetParent(anchor.transform,false);
             tabletop.localPosition=Vector3.up*.75f;
             tabletop.gameObject.SetActive(true);
@@ -179,7 +250,11 @@ namespace DeskPlanner
                 return;
             }
             floor=null;
-            if(raycaster.Raycast(new Vector2(Screen.width*.5f,Screen.height*.5f),hits,TrackableType.PlaneWithinPolygon))
+            var center=new Vector2(Screen.width*.5f,Screen.height*.5f);
+#if UNITY_EDITOR
+            if(arCamera.targetTexture) center=arCamera.pixelRect.center;
+#endif
+            if(raycaster.Raycast(center,hits,TrackableType.PlaneWithinPolygon))
             {
                 foreach(var hit in hits)
                 {
