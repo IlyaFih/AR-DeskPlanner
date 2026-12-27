@@ -1,0 +1,18 @@
+# Android SDK, ephemeral editor imports and local signing
+build/
+*.apk
+*.keystore
+*.jks
+.idea/
+.gradle/
+local.properties
+node_modules/
+Library/
+Temp/
+Logs/
+UserSettings/
+Assets/
+Packages/
+ProjectSettings/
+*.tmp
+
