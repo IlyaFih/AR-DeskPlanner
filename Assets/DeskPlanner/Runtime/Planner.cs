@@ -45,6 +45,9 @@ namespace DeskPlanner
         Vector2Int screenSize;
         ScreenOrientation orientation;
         int fpsCount, lastSize, lastFinish=-1;
+        int lastPcModel, lastVesa;
+        // A mounted computer and its display share one editable pose.
+        int EditTarget => Selected==1 && Data.pcVesa!=0 ? 0 : Selected;
         float fpsTime;
         int drag=-2;
         Vector2 startPointer;
@@ -128,6 +131,8 @@ namespace DeskPlanner
             foreach(var root in new[]{Desk,Items[0],Items[1],Items[2],Items[3],AR.room.transform})
                 foreach(Transform child in root)
                     if(child.CompareTag("EditorOnly"))child.gameObject.SetActive(false);
+            // The inspection camera can be behind a wall in the furnished studio.
+            AR.room.layer=29;
             Furniture.Build(Desk,Items,AR.room.transform,Data.size,Data.finish);
             lastSize=Data.size;
             outlineMat=new Material(Resources.Load<Shader>("Markers"));
@@ -149,8 +154,9 @@ namespace DeskPlanner
             Apply(false);
             UI.Init(this);
 #if UNITY_EDITOR
-            // Only the two scripted walkthroughs intentionally start in the studio.
-            if (UnityEditor.SessionState.GetBool("DeskPlanner.Recording",false) ||
+            // Automated captures start in the studio.
+            if (UnityEditor.SessionState.GetBool("DeskPlanner.BoardCheck",false) ||
+                UnityEditor.SessionState.GetBool("DeskPlanner.Recording",false) ||
                 UnityEditor.SessionState.GetBool("DeskPlanner.RecordingRoom",false))return;
 #endif
             AR.Begin();
@@ -275,8 +281,8 @@ namespace DeskPlanner
                 CommitEdit();ClickSound();return;
             }
             var old=Data.Copy();
-            var p=Data.Pose(Selected);
-            if(!MoveItem(Selected,p.x+dx*.01f,p.z+dz*.01f))
+            var p=Data.Pose(EditTarget);
+            if(!MoveItem(EditTarget,p.x+dx*.01f,p.z+dz*.01f))
             {UI.Toast(AR.Active?"ПК выходит за дальность камеры.":"ПК за пределами студии. Выберите «Разместить ПК».");Feedback(false);return;}
             FinishEdit(old);
         }
@@ -284,7 +290,7 @@ namespace DeskPlanner
         // Use the rotated support, not the overhanging monitor panel, to find the nearest valid centre.
         static void InsetItem(Layout plan,int i,float limit)
         {
-            if(i==4 || (i==1 && plan.pcOnFloor))return;
+            if(i==4 || (i==1 && (plan.pcOnFloor || plan.pcVesa!=0)))return;
             var p=plan.Pose(i);
             float newX,newZ;
             if(i==0 && plan.monitorArm)
@@ -340,9 +346,36 @@ namespace DeskPlanner
             if(adjusted)UI.Toast("Предметы у края сдвинуты внутрь столешницы.");
             return true;
         }
+        public bool ChangePC(int model, int vesa=0)
+        {
+            var next=Data.Copy();
+            if(!next.SetPcModel(model) || (model==1 && !next.SetVesa(vesa)))return false;
+            if(next.pcVesa==0 && !next.pcOnFloor)
+            {
+                InsetItem(next,1,float.PositiveInfinity);
+                if(next.Check(1).outside)
+                {
+                    next.items[1].angle=next.Mm(1,1)>next.Mm(4,1)?90:0;
+                    InsetItem(next,1,float.PositiveInfinity);
+                    if(next.Check(1).outside)
+                    {
+                        UI.Toast("Освободите место на столе для смены ПК.");
+                        Feedback(false);return false;
+                    }
+                }
+            }
+            Data=next;Selected=1;UI.ClearNotice();CommitEdit();Feedback(Validation.ok);
+            if(vesa!=0)
+            {
+                if(!AR.Active && View!=3)SetView(4);
+                UI.Toast("Плата двигается и поворачивается вместе с монитором.");
+            }
+            return true;
+        }
+
         public void PlacePC(int mode)
         {
-            if(mode<0 || mode>4)return;
+            if(Data.pcModel!=0 || mode<0 || mode>4)return;
             var old=Data.Copy();
             Selected=1;
             var pc=Data.items[1];
@@ -372,12 +405,14 @@ namespace DeskPlanner
         {
             var old=Data.Copy();
             if(Selected==4)Data.yaw=Mathf.DeltaAngle(0,Data.yaw+deg);
-            else Data.Pose(Selected).angle=Mathf.DeltaAngle(0,Data.Pose(Selected).angle+deg);
+            else Data.Pose(EditTarget).angle=Mathf.DeltaAngle(0,Data.Pose(EditTarget).angle+deg);
             FinishEdit(old);
         }
         public void SetFinish(int index){Selected=4;Data.finish=Mathf.Clamp(index,0,2);ClickSound();CommitEdit();}
         public void SetView(int index)
         {
+            if(index==3 && (AR.Active || Selected!=1 || Data.pcModel==0))return;
+            if(index==4 && (AR.Active || Data.pcVesa==0))return;
             View=index;radius=2.41f;zoom=1f;
             azimuth=index==1?-50f:index==2?0:-13f;
             elevation=index==2?76f:index==1?26f:23f;
@@ -410,6 +445,31 @@ namespace DeskPlanner
             {
                 // Keep the ray-to-table mapping steady while an item follows a finger.
                 if(!studioDirty || drag>=0 || twisting)return;
+            }
+            camera.cullingMask = View==4 || View==3 ? camera.cullingMask & ~(1<<29) : camera.cullingMask | (1<<29);
+            if(View==3 || View==4)
+            {
+                // In the studio only, frame the physical board without scaling it.
+                // With a VESA mount the camera looks back towards the user.
+                bool back=Data.pcVesa!=0;
+                var pc=Items[1];
+                var hit=pc.GetComponent<BoxCollider>();
+                bool rear=View==4;
+                var centre=rear?Items[0].TransformPoint(0,Data.MountedY-.035f,0):pc.TransformPoint(hit.center);
+                var rotation=Table.rotation*Quaternion.Euler(0,back?Data.items[0].angle:0,0)
+                    *Quaternion.Euler(rear?16:back?12:52,rear?154:back?166:Data.pcModel==1?-27:26,0);
+                float diagonal=Mathf.Sqrt(hit.size.x*hit.size.x+hit.size.z*hit.size.z);
+                float distance=rear?1.12f:diagonal*2.35f;
+                camera.transform.SetPositionAndRotation(centre-rotation*Vector3.forward*distance,rotation);
+                float spanHeight=rear?Mathf.Max((Data.MountedY*2+.09f)/viewport.height,
+                    (Data.Mm(0,0)*.001f+.10f)/(aspect*viewport.width))
+                    :diagonal*1.17f/Mathf.Min(viewport.height,aspect*viewport.width);
+                var planeSize=new Vector2(aspect,1f)*(spanHeight*camera.nearClipPlane/distance*zoom);
+                var corner=-Vector2.Scale(viewport.center,planeSize);
+                camera.projectionMatrix=Matrix4x4.Frustum(corner.x,corner.x+planeSize.x,
+                    corner.y,corner.y+planeSize.y,camera.nearClipPlane,camera.farClipPlane);
+                studioViewport=viewport;studioAspect=aspect;studioDirty=false;
+                return;
             }
             Table.GetComponentsInChildren(false,studioParts);
             if(studioParts.Count==0)return;
@@ -461,6 +521,17 @@ namespace DeskPlanner
         }
         void SyncModels()
         {
+            if(lastPcModel!=Data.pcModel || lastVesa!=Data.pcVesa)
+            {
+                Furniture.Clear(Items[1]);
+                Furniture.BuildPC(Items[1],Data.pcModel,Data.pcVesa);
+                lastPcModel=Data.pcModel;lastVesa=Data.pcVesa;
+            }
+            if((View==3 && (Selected!=1 || Data.pcModel==0 || AR.Active)) ||
+                (View==4 && (Data.pcVesa==0 || AR.Active)))
+            {
+                View=0;azimuth=-13f;elevation=23f;radius=2.41f;zoom=1f;Aim();
+            }
             if(lastSize!=Data.size || (armRoot!=null)!=Data.monitorArm)
             {
                 Furniture.Clear(Items[0]);Furniture.Monitor(Items[0],Data.size,Data.monitorArm);
@@ -509,7 +580,14 @@ namespace DeskPlanner
             // Scale each model and its own BoxCollider together. Table and the
             // independent footprint lines always stay in real-world metres.
             Desk.localScale=new Vector3(Data.Mm(4,0)/1200f,1,Data.Mm(4,1)/600f);
-            Items[1].localScale=new Vector3(Data.Mm(1,0)/220f,Data.Mm(1,2)/450f,Data.Mm(1,1)/440f);
+            Items[1].localScale=Data.pcModel==0
+                ? new Vector3(Data.Mm(1,0)/220f,Data.Mm(1,2)/450f,Data.Mm(1,1)/440f) : Vector3.one;
+            var pcBox=Items[1].GetComponent<BoxCollider>();
+            pcBox.size=Data.pcVesa!=0 ? new Vector3(Data.MountSide,Layout.MountDepth,Data.MountSide)
+                : Data.pcModel!=0 ? new Vector3(Data.Mm(1,0),Data.Mm(1,2),Data.Mm(1,1))*.001f
+                : new Vector3(.22f,.45f,.44f);
+            pcBox.center=Vector3.up*(Data.pcVesa!=0?.005f:pcBox.size.y*.5f);
+            outlines[1].widthMultiplier=Data.pcModel!=0?.0015f:.005f;
             Items[2].localScale=new Vector3(Data.Mm(2,0)/440f,1,Data.Mm(2,1)/150f);
             Items[3].localScale=new Vector3(Data.Mm(3,0)/68f,1,Data.Mm(3,1)/115f);
             AR.SetFootprint(Data.Mm(4,0),Data.Mm(4,1));
@@ -518,15 +596,25 @@ namespace DeskPlanner
             {
                 if(i==4)continue;
                 var item=ItemTransform(i);
-                ItemPose p=Data.Pose(i);
-                float y=i==1 && Data.pcOnFloor?-.75f:0;
-                item.SetLocalPositionAndRotation(new Vector3(p.x,y,p.z),Quaternion.Euler(0,p.angle,0));
+                bool mounted=i==1 && Data.pcVesa!=0;
+                ItemPose p=mounted?Data.MountedPose():Data.Pose(i);
+                float y=mounted?Data.MountedY:i==1 && Data.pcOnFloor?-.75f:0;
+                var rot=Quaternion.Euler(0,p.angle,0);
+                if(mounted)rot*=Quaternion.AngleAxis(90,Vector3.right)*Quaternion.AngleAxis(180,Vector3.up);
+                var pos=new Vector3(p.x,y,p.z);
+                item.SetLocalPositionAndRotation(mounted?pos-rot*pcBox.center:pos,rot);
                 bool error=(Validation.mask&(1<<i))!=0;
                 block.SetFloat("_Conflict",error?1:0);
                 foreach(var r in item.GetComponentsInChildren<MeshRenderer>(true))r.SetPropertyBlock(block);
                 var l=outlines[i];
                 l.enabled=item.gameObject.activeSelf && (error||Selected==i||Contours);
                 l.startColor=l.endColor=error?bad:good;
+                if(mounted)
+                {
+                    l.transform.SetLocalPositionAndRotation(pos+rot*Vector3.up*.016f,rot);
+                    Rect(l,Data.MountSide,Data.MountSide);
+                    continue;
+                }
                 if(i==0 && armRoot)
                 {
                     foreach(var r in armRoot.GetComponentsInChildren<MeshRenderer>())r.SetPropertyBlock(block);
@@ -605,7 +693,8 @@ namespace DeskPlanner
         {
             p=Vector3.zero;
             var ray=AR.Current.ScreenPointToRay(screen);
-            var origin=id==1 && Data.pcOnFloor?Table.TransformPoint(0,-.75f,0):Table.position;
+            var origin=id==1 && Data.pcOnFloor?Table.TransformPoint(0,-.75f,0):
+                id==0 && Data.pcVesa!=0 && (View==3 || View==4)?Table.TransformPoint(0,Data.MountedY,0):Table.position;
             if(!new Plane(Table.up,origin).Raycast(ray,out var distance) || distance>AR.Current.farClipPlane)return false;
             var point=ray.GetPoint(distance);
             // The parent stays fixed while the desk itself follows the finger.
@@ -638,6 +727,7 @@ namespace DeskPlanner
                 Select(i);
             }
             if(i<0&&AR.Active)return;
+            if(i==1 && Data.pcVesa!=0)i=0;
             if(i>=0 && !DeskPoint(i,screen,out startHit))return;
             startOffset=deskOffset;
             drag=i;startPointer=screen;snapshot=Data.Copy();savedYaw=azimuth;savedPitch=elevation;
@@ -709,7 +799,7 @@ namespace DeskPlanner
                     if(OverUI(a)||OverUI(b)){PointerUp(true);ignoreUntilRelease=true;return;}
                     // A second finger can join a drag. Retain the original layout for cancellation.
                     if(snapshot==null){snapshot=Data.Copy();startOffset=deskOffset;}
-                    twistStart=Selected==4?Data.yaw:Data.Pose(Selected).angle;
+                    twistStart=Selected==4?Data.yaw:Data.Pose(EditTarget).angle;
                     twistOrigin=angle;twisting=true;ClickSound();
                 }
                 float delta=-Mathf.DeltaAngle(twistOrigin,angle);
@@ -718,7 +808,7 @@ namespace DeskPlanner
                     Data.yaw=twistStart+delta;
                     TurningDesk|=Mathf.Abs(delta)>1f;
                 }
-                else Data.Pose(Selected).angle=twistStart+delta;
+                else Data.Pose(EditTarget).angle=twistStart+delta;
                 Apply();return;
             }
             if(twisting){PointerUp();ignoreUntilRelease=true;}

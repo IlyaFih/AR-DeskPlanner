@@ -8,7 +8,7 @@ using UnityEngine.UI;
 namespace DeskPlanner
 {
     // All coordinates are in canvas units, measured from the top left.
-    public sealed class PlannerUI : MonoBehaviour
+    public sealed partial class PlannerUI : MonoBehaviour
     {
         Planner app;
         Canvas canvas;
@@ -26,7 +26,7 @@ namespace DeskPlanner
         readonly int[] cm = { 1, 4, 10 };
         int step;
         Text title, spec, clearance, angle, finish, hint, tip, fps, toast, editingHint, deskHint;
-        Button contours, place, save, arSave, help;
+        Button contours, rearView, place, save, arSave, help;
         readonly Button[] objects = new Button[5], inches = new Button[3],
                           finishes = new Button[3], viewsList = new Button[3];
         readonly string[] labels = { "Монитор", "Системный блок", "Клавиатура", "Мышь", "Стол" };
@@ -68,6 +68,7 @@ namespace DeskPlanner
 
         void OnDestroy()
         {
+            ReleasePreview();
             if (rounded) { Destroy(rounded.texture); Destroy(rounded); }
             if (canvas) Destroy(canvas.gameObject);
         }
@@ -258,7 +259,12 @@ namespace DeskPlanner
             dimensions.image.color=mint;
             gaps=Btn(properties,"Зазоры",152,0,142,46,ShowClearances);
             gaps.image.color=Hex("E6F2EE");
-            pcPosition=Btn(properties,"Разместить ПК",132,56,162,46,ShowPlacement);
+            pcModel=Btn(properties,"Модель ПК",0,0,142,46,ShowPC);
+            pcModel.image.color=mint;
+            pcAttachment=Btn(properties,"Крепление",0,56,142,46,ShowVesa);
+            pcAttachment.image.color=Hex("E6F2EE");
+            pcDetail=Btn(properties,"Крупный план",152,56,142,46,()=>app.SetView(app.View==3?0:3));
+            pcPosition=Btn(properties,"Разместить ПК",152,56,142,46,ShowPlacement);
             pcPosition.image.color=Hex("E6F2EE");
             mount=Btn(properties,"Крепление",0,56,142,46,ShowMount);
             mount.image.color=mint;
@@ -341,6 +347,7 @@ namespace DeskPlanner
                 viewsList[i]=Btn(views,names[i],7+i*96,7,92,46,() => app.SetView(id));
             }
             contours=Btn(views,"Контуры",295,7,106,46,app.ToggleContours);
+            rearView=Btn(views,"Сзади",407,7,96,46,()=>app.SetView(4));
             target=Box(root,"Floor target",0,0,12,12,white,6);
             target.gameObject.AddComponent<Outline>().effectColor=ink;
             welcome=Card(root,"AR welcome",0,243,568,206);
@@ -363,7 +370,7 @@ namespace DeskPlanner
         static string Footprint(Layout data,int id) =>
             Number(data.Mm(id,0)*.1f)+" × "+Number(data.Mm(id,1)*.1f)+" см";
 
-        string ItemName(int id) => id<5?labels[id]:app.Data.ExtraName(id);
+        string ItemName(int id) => id==1?app.Data.PcName:id<5?labels[id]:app.Data.ExtraName(id);
 
         public void Refresh()
         {
@@ -385,6 +392,8 @@ namespace DeskPlanner
                 Choose(steps[i],step==i);
             }
             Choose(contours,app.Contours);
+            Visible(rearView,data.pcVesa!=0);
+            Choose(rearView,app.View==4);
             title.text=ItemName(id);
             mountCaption.text=data.monitorArm?"Кронштейн":"Подставка";
             listCaption.text=data.ExtraCount>0?"Свои предметы · "+data.ExtraCount:"+ Свой предмет";
@@ -395,12 +404,23 @@ namespace DeskPlanner
 
             // Recompute the entire inspector for every selection, plan and reset.
             Visible(sizes,monitor);
-            Visible(dimensions,!monitor);
+            bool tower=pc && data.pcModel==0, board=pc && !tower;
+            bool detail=board && !app.AR.Active;
+            Visible(pcModel,pc);
+            Visible(pcAttachment,pc && data.pcModel==1);
+            Visible(pcDetail,detail);
+            if(detail)
+            {
+                pcDetail.GetComponentInChildren<Text>().text=app.View==3?"Весь стол":"Крупный план";
+                Choose(pcDetail,app.View==3);
+            }
+            Visible(dimensions,!monitor && (!pc || tower));
+            Set((RectTransform)dimensions.transform,0,tower?56:0,142,46);
             Visible(gaps,!desk);
-            Visible(pcPosition,pc);
+            Visible(pcPosition,tower);
             Visible(mount,monitor);
             Visible(removeItem,id>4);
-            Visible(editingHint,!monitor && !desk);
+            Visible(editingHint,!monitor && !desk && (!pc || (board && (!detail || data.pcModel==2))));
             Visible(deskTabs,desk);
             Choose(moveDesk,deskShift);
             Choose(finishDesk,!deskShift);
@@ -410,12 +430,12 @@ namespace DeskPlanner
             redo.interactable=app.CanRedo;
             Visible(deskHint,desk);
             Set((RectTransform)gaps.transform,152,monitor?56:0,142,46);
-            Set(editingHint.rectTransform,0,56,pc?129:id>4?146:294,46);
+            Set(editingHint.rectTransform,pc && data.pcModel==1?152:0,56,pc?142:id>4?146:294,46);
             editingHint.text=id>4?"Высота "+Number(data.Mm(id,2)*.1f)+" см":
-                pc?(data.pcOnFloor?"На полу":"На столе"):
+                pc?(data.pcVesa!=0?"VESA "+data.pcVesa:data.pcOnFloor?"На полу":"На столе"):
                 id==2?"Перетащите клавиатуру или выберите шаг и направление.":
                 id==3?"Зона движения мыши 20 × 20 см. Оставьте её свободной.":"";
-            angle.text=Mathf.RoundToInt(Mathf.DeltaAngle(0,desk?data.yaw:data.Pose(id).angle))+"°";
+            angle.text=Mathf.RoundToInt(Mathf.DeltaAngle(0,desk?data.yaw:data.Pose(pc && data.pcVesa!=0?0:id).angle))+"°";
             bool involved=(result.mask & (1<<id))!=0;
             Visible(status,!result.ok);
             clearance.text=result.ok?"":involved?result.message:"Есть пересечение. Показать";
@@ -508,7 +528,8 @@ namespace DeskPlanner
             if(!active)
             {
                 float viewsY=stacked && !folded?y-70:bottom-60;
-                Set(views,stacked && !folded?(left+right-408)*.5f:left,viewsY,408,60);
+                float viewsWidth=app.Data.pcVesa!=0?510:408;
+                Set(views,stacked && !folded?(left+right-viewsWidth)*.5f:left,viewsY,viewsWidth,60);
                 float edge=stacked || folded?right:x-12;
                 float start=top+bar.sizeDelta.y+8;
                 var viewport=Rect.MinMaxRect(left/width,1f-(viewsY-8)/height,edge/width,1f-start/height);
@@ -580,11 +601,11 @@ namespace DeskPlanner
             Set(notice,noticeX,Modal?bottom-53:top+bar.sizeDelta.y+12,550,51);
             // The AR inspector already describes the selection. Keep the world
             // unobstructed, including after the inspector has been folded.
-            if(active || folded || stacked || Modal || notice.gameObject.activeSelf)
+            if(active || folded || stacked || Modal || app.View>=3 || notice.gameObject.activeSelf)
             { Visible(bubble,false); return; }
             int id=app.Selected;
             float lift=id==0?.105f+(app.Data.size==24?.55f:app.Data.size==27?.62f:.73f)*.5625f:
-                       id==1?.45f:id==4?.02f:id>=5?1f:.045f;
+                       id==1?(app.Data.pcModel==0?.45f:app.Data.Mm(1,2)*.001f):id==4?.02f:id>=5?1f:.045f;
             Transform item=id==4?app.Table:app.ItemTransform(id);
             Vector3 pt=ar.Current.WorldToScreenPoint(item.TransformPoint(0,lift,0));
             bool inFrame=pt.z>0 && pt.x*k>left && pt.x*k<right-334 && pt.y*k>0 && pt.y*k<height;
@@ -630,7 +651,8 @@ namespace DeskPlanner
             int id=app.Selected;
             var data=app.Data;
             bool floor=id==1 && data.pcOnFloor;
-            int count=floor?2:4+data.ExtraCount;
+            bool fixedPc=id==1 && data.pcVesa!=0;
+            int count=floor?2:(fixedPc?3:4)+data.ExtraCount;
             float y=106;
             Open("Зазоры · "+ItemName(id),292+36*count);
             void Value(string label,float gap)
@@ -651,11 +673,12 @@ namespace DeskPlanner
             }
             else
             {
-                Value(id==0 && data.monitorArm?"Запас хода крепления":"Ближайший край",data.EdgeCm(id));
+                if(!fixedPc)Value(id==0 && data.monitorArm?"Запас хода крепления":"Ближайший край",data.EdgeCm(id));
                 for(int i=0;i<5+data.ExtraCount;i++)
                     if(i!=id && i!=4)Value(i==3?"Мышь и её зона":ItemName(i),data.ClearanceCm(id,i));
             }
-            Body(floor?"Для корпуса на полу показаны расстояния до опор стола. Предметы на столешнице выше корпуса.":
+            Body(fixedPc?"Крепление VESA "+data.pcVesa+" прилегает к монитору. Перемещайте и поворачивайте их вместе. Для снятия выберите «Крепление» → «На столе».":
+                floor?"Для корпуса на полу показаны расстояния до опор стола. Предметы на столешнице выше корпуса.":
                 "Зазоры считаются между частями на одной высоте. Для мыши учитывается зона 20 × 20 см, для монитора у края стола — его опора.",y+9,82);
             Btn(dialog,"Готово",30,y+107,480,52,CloseModal,true,18);
         }
@@ -775,6 +798,7 @@ namespace DeskPlanner
 
         public void CloseModal()
         {
+            ReleasePreview();
             if (field) field.DeactivateInputField();
             field=null;
             Visible(sheet,false);
@@ -818,7 +842,7 @@ namespace DeskPlanner
                 return;
             }
             Open("Как настроить рабочее место",536);
-            Body("1. Выберите предмет. У монитора можно сменить крепление, у ПК — выбрать место на столе или полу.",105,55);
+            Body("1. Нажмите на ПК, затем «Модель ПК». Repka Pi 5 можно закрепить на мониторе через «Крепление».",105,55);
             Body("2. Нажмите «Размеры» для ввода габаритов или «Зазоры» для проверки. При пересечении появится предупреждение.",165,65);
             Body("3. Двигайте предметы и стол одним пальцем, поворачивайте двумя. Кнопка «Отменить» вернёт последний шаг.",235,65);
             Privacy(313);
