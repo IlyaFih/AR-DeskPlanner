@@ -440,7 +440,8 @@ static class LayoutTests
         Test("model changes preserve the tower, desktop pose and legacy defaults", l => {
             Expect(l.pcModel==0 && l.pcVesa==0 && l.PcName=="Системный блок","legacy defaults");
             Expect(l.SetDimensions(1,182,367,399),"custom tower dimensions");
-            l.items[1]=new ItemPose(.42f,.03f,12);
+            l.SetDimensions(4,1600,600,750);
+            l.items[1]=new ItemPose(.54f,.03f,12);
             Expect(l.SetPcModel(1) && l.PcName=="Repka Pi 5","Pi selection");
             Expect(l.Mm(1,0)==89 && l.Mm(1,1)==58 && l.Mm(1,2)==21,"Pi envelope");
             Expect(!l.SetDimensions(1,220,440,450),"resized Pi");
@@ -448,12 +449,43 @@ static class LayoutTests
             Expect(l.SetVesa(100) && l.SetPcModel(1) && l.pcVesa==100,"repeated selection detached plate");
             Layout c=l.Copy();
             Expect(c.SetPcModel(2) && c.PcName=="Repka 5 Mini-ITX" && c.pcVesa==0,"switch to Mini-ITX");
-            Expect(c.Mm(1,0)==180 && c.Mm(1,1)==170 && c.Mm(1,2)==30,"Mini-ITX envelope");
+            Expect(c.Mm(1,0)==310 && c.Mm(1,1)==300 && c.Mm(1,2)==80,"Mini-ITX open case");
             Expect(!c.SetDimensions(1,220,440,450) && !c.SetVesa(75),"editable or mounted Mini-ITX");
-            Expect(c.items[1].x==.42f && c.items[1].z==.03f && c.items[1].angle==12,"lost pose");
+            Verify(c,0,false);
+            Expect(c.items[1].x==.54f && c.items[1].z==.03f && c.items[1].angle==12,"lost pose");
             Expect(c.SetPcModel(0) && !c.SetVesa(100),"tower selection");
             Expect(c.Mm(1,0)==182 && c.Mm(1,1)==367 && c.Mm(1,2)==399,"lost tower size");
             Expect(l.pcModel==1 && l.pcVesa==100,"shared state");
+        });
+        Test("open Mini-ITX fits on the desk after every PC variant and returns to a tower", l => {
+            foreach(int start in new[]{0,1,2,3})
+            {
+                Layout c=l.Copy();
+                if(start==1) { c.pcOnFloor=true; c.items[1]=new ItemPose(-1.3f,.6f,37); }
+                if(start>=2) c.SetPcModel(1);
+                if(start==3) c.SetVesa(100);
+                Expect(c.SetPcModel(2) && !c.pcOnFloor && c.pcVesa==0,"Mini-ITX must be on desk");
+                Verify(c,0,false);
+                Near(c.EdgeCm(1),3);
+                Expect(c.ClearanceCm(1,3)>0 && c.ClearanceCm(1,2)>0,"blocked input devices");
+                Expect(c.SetPcModel(0),"back to tower");
+                Verify(c,0,false);
+            }
+        });
+        Test("open Mini-ITX can keep a valid manual pose or move away from the mouse", l => {
+            l.SetPcModel(1);
+            l.items[1]=new ItemPose(-.38f,.12f,90);
+            l.SetPcModel(2);
+            Verify(l,0,false);
+            Expect(l.items[1].x==-.38f && l.items[1].z==.12f && l.items[1].angle==90,"manual pose changed");
+            l.SetPcModel(1);
+            l.items[1]=new ItemPose(.4f,0);
+            Verify(l,0,false);
+            l.SetPcModel(2);
+            Verify(l,0,false);
+            Expect(l.ClearanceCm(1,3)>0,"new case obstructs mouse");
+            l.items[1]=new ItemPose(.4f,0);
+            Verify(l,10,false,"Зона мыши и Repka 5 Mini-ITX");
         });
         Test("floor to board finds free space on the desk", l => {
             l.pcOnFloor=true;
@@ -478,9 +510,11 @@ static class LayoutTests
             l.items[1].angle=90;
             Near(l.EdgeCm(1),1.55);
             l.SetPcModel(2);
+            Verify(l,0,false);
+            l.items[1]=new ItemPose(.5555f,.1f,90);
             Verify(l,2,true,"Mini-ITX");
-            Near(l.EdgeCm(1),-4.05);
-            l.items[1]=new ItemPose(.24f,.12f);
+            Near(l.EdgeCm(1),-10.55);
+            l.items[1]=new ItemPose(.305f,.12f);
             Verify(l,0,false);
             Gap(l,3);
             l.items[1].x=.20f;

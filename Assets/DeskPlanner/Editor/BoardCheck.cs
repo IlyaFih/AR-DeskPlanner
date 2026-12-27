@@ -316,7 +316,23 @@ namespace DeskPlanner.Editor
             Click("Mini-ITX"); yield return null; yield return null;
             Snap("mini",true);
             Click("Применить"); yield return null; yield return null;
-            Model(2,"Repka 5 Mini-ITX",new Vector3(180,30,170));
+            Model(2,"Repka 5 Mini-ITX",new Vector3(310,80,300));
+            var pc=p.Items[1];
+            var enclosure=pc.GetComponent<BoxCollider>().size;
+            var bounds=new Bounds(Vector3.up*enclosure.y*.5f,Vector3.zero);
+            foreach (var filter in pc.GetComponentsInChildren<MeshFilter>())
+            {
+                if (filter.name=="Contact shadow") continue;
+                var m=pc.worldToLocalMatrix*filter.transform.localToWorldMatrix;
+                foreach(var vertex in filter.sharedMesh.vertices) bounds.Encapsulate(m.MultiplyPoint3x4(vertex));
+            }
+            Verify(bounds.min.y>=-.0005f && bounds.max.y<=enclosure.y+.0005f &&
+                   Mathf.Abs(bounds.center.x)+bounds.extents.x<=enclosure.x*.5f+.0005f &&
+                   Mathf.Abs(bounds.center.z)+bounds.extents.z<=enclosure.z*.5f+.0005f,
+                   "case fits its placement box "+bounds.ToString("F4"));
+            Verify(bounds.size.x>.298f && bounds.size.z>.288f && bounds.size.y>.075f,
+                   "full case geometry visible");
+            Verify(Shows("Крупный план") && !Shows("Крепление"),"case has desk controls");
             Click("Крупный план"); yield return null; yield return null;
             Snap("minitop");
             Size(true); yield return null; yield return null;

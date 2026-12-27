@@ -12,7 +12,7 @@ namespace DeskPlanner
         public static void MiniItx(Transform parent)
         {
             var p = new Part();
-            p.ItxBoard();
+            p.ItxOpenComputer();
             p.Save(parent, "Repka 5 Mini-ITX");
         }
 
@@ -412,7 +412,280 @@ namespace DeskPlanner
                 Path(105.4,5.3,108.2,3.9,109.4,4.6,108.8,5.4,105.4,5.3);
             }
 
-            public void ItxBoard()
+            // The open enclosure follows mini-itx-in-case.webp. Millimetres
+            // from the rear left corner, including feet and thumbscrews.
+            const int ItxPaint=0x20262D, ItxFrame=0x333C46, ItxRail=0x444E57;
+
+            static Vector3 ItxPoint(double x,double d,double y)
+                => new Vector3((float)(x-155),(float)y,(float)(150-d))*.001f;
+
+            void ItxPanel(double x0,double x1,double d0,double d1,double bottom,double top,int paint)
+                => Box(((x0+x1)*.5-155)*.001,(top+bottom)*.0005,((d0+d1)*.5-150)*.001,
+                       (x1-x0)*.001,(top-bottom)*.001,(d1-d0)*.001,paint);
+
+            void ItxScrew(double x,double d,double y,bool bright=false)
+            {
+                ItxDisk(x-75,d-65,y+.3,3.35,.72,ItxDark);
+                ItxDisk(x-75,d-65,y+1,2.52,1.3,bright?ItxMetal:ItxRail);
+                ItxPanel(x-1.6,x+1.6,d-.36,d+.36,y+1.62,y+1.78,ItxDark);
+                ItxPanel(x-.36,x+.36,d-1.6,d+1.6,y+1.62,y+1.76,ItxDark);
+            }
+
+            void ItxCase()
+            {
+                // Stamped steel floor and folded upper lip. A continuous cutout
+                // in the left wall exposes the complete I/O row at true scale.
+                ItxPanel(13,302,4,292,4,6,ItxPaint);
+                ItxPanel(12,302,3,6,4,77,ItxPaint);
+                ItxPanel(12,302,289,292,4,77,ItxPaint);
+                ItxPanel(12,15,4,289,4,13,ItxPaint);
+                ItxPanel(12,15,4,289,42,77,ItxPaint);
+                ItxPanel(12,15,5,17,13,42,ItxPaint);
+                ItxPanel(12,15,178,289,13,42,ItxPaint);
+                ItxPanel(10,281,0,13,75,78,ItxFrame);
+                ItxPanel(10,281,280,292,75,78,ItxFrame);
+                ItxPanel(10,22,4,289,75,78,ItxFrame);
+                ItxPanel(21,22,13,280,71,75,ItxRail);
+                ItxPanel(22,281,12,13,71,75,ItxRail);
+                ItxPanel(22,281,280,281,71,75,ItxPaint);
+                foreach(int d in new[]{40,94,146,197,250})
+                {
+                    ItxPanel(13,17,d-5,d+5,78,78.4,ItxDark);
+                    ItxPanel(13,14,d-5,d+5,78.4,78.6,ItxMetal);
+                }
+                foreach(int x in new[]{47,86,199,237})
+                {
+                    ItxPanel(x-9,x+9,4,6,78,78.5,ItxDark);
+                    ItxPanel(x-8,x+8,4,4.7,78.5,78.7,ItxMetal);
+                }
+                foreach(int d in new[]{65,225})
+                {
+                    ItxJack(-65,d-65,52,2.5,6,ItxRail);
+                    ItxJack(-71,d-65,52,4,8,ItxPaint,18);
+                    ItxJack(-74.7,d-65,52,3,.6,ItxSocket);
+                }
+                // Vented front fascia, end caps, lower stabilisers.
+                ItxPanel(274,278,5,290,5,77,ItxPaint);
+                ItxPanel(278,305,4,291,5,75,ItxSocket);
+                ItxPanel(278,308,3,41,4,80,ItxPaint);
+                ItxPanel(278,308,249,292,4,80,ItxPaint);
+                ItxPanel(277,297,40,250,74,78.5,ItxPaint);
+                ItxPanel(297,306,39,251,73,76,ItxDark);
+                for (int i=0;i<52;i++)
+                {
+                    double d=41+i*4;
+                    ItxPanel(297.5,306,d,d+1.35,76,77.4,ItxFrame);
+                    ItxPanel(305,307,d,d+1.35,9,76,ItxFrame);
+                }
+                for (int i=1;i<4;i++) ItxPanel(297+i*2,297.8+i*2,40,250,76.8,77.5,ItxFrame);
+                for (int i=0;i<9;i++) ItxPanel(306,307,40,250,10+i*8,11+i*8,ItxFrame);
+                foreach(int x in new[]{10,269})
+                {
+                    foreach(int d in new[]{4,274}) ItxPanel(x,x+36,d,d+16,0,4,ItxDark);
+                    ItxPanel(x,x+41,288,300,0,78.6,ItxPaint);
+                    ItxPanel(x+3,x+38,299,300,5,71,0x151A21);
+                }
+                foreach(int x in new[]{18,252,268}) ItxScrew(x,9,78);
+                foreach(int x in new[]{205,246,264}) ItxScrew(x,285,78);
+                // Raised bosses supporting the board and a button cell in its clip.
+                for (int row=0;row<2;row++)
+                    foreach (double x in new[]{row==0?50.5:26.5,182})
+                    {
+                        double d=row==0?23.5:180.5;
+                        ItxDisk(x-75,d-65,9,3.2,6,ItxGold,6);
+                        ItxScrew(x,d,13.6,true);
+                    }
+                ItxDisk(101,-7,18.55,8.4,1.9,ItxMetal,24);
+                ItxDisk(101,-7,19.5,7.65,.3,0x52606C,24);
+                ItxPanel(174,178,55.6,56.3,19.66,19.8,ItxInk);
+                ItxPanel(175.65,176.35,54,58,19.66,19.8,ItxInk);
+                ItxPanel(170.5,181.5,60,61,19.66,19.8,ItxInk);
+                for(int i=0;i<3;i++) ItxPanel(21,163,197+i*9,199+i*9,6,6.6,0x171C22);
+            }
+
+            void ItxBay()
+            {
+                // Tall drive bridge with rolled edges and an open cable window.
+                ItxPanel(189,192,12,282,62,75,ItxPaint);
+                ItxPanel(189,192,55,111,6,62,ItxPaint);
+                ItxPanel(189,192,262,282,6,62,ItxPaint);
+                ItxPanel(258,261,12,282,6,75,ItxPaint);
+                ItxPanel(189,261,12,134,72,76,ItxFrame);
+                ItxPanel(189,261,182,282,72,76,ItxFrame);
+                ItxPanel(189,205,134,182,72,76,ItxFrame);
+                ItxPanel(244,261,134,182,72,76,ItxFrame);
+                ItxPanel(205,244,134,182,45,46,ItxDark);
+                foreach(int d in new[]{47,196})
+                {
+                    ItxPanel(200,250,d,d+70,76,77,ItxDark);
+                    ItxPanel(201,249,d+1,d+69,77,78.5,0x2C333B);
+                    ItxPanel(202,249,d+1,d+2,78.5,78.74,ItxRail);
+                }
+                foreach(int d in new[]{40,120,191,271})
+                {
+                    ItxScrew(195,d,76); ItxScrew(255,d,76);
+                }
+                foreach(int d in new[]{27,126})
+                {
+                    ItxPanel(218,231,d-2.5,d+2.5,76,76.6,ItxDark);
+                    ItxPanel(219,230,d-1,d+1,76.6,76.9,d<80?0x86AABB:0x9E9888);
+                }
+                foreach(int d in new[]{20,65,112,157,200,242})
+                {
+                    ItxPanel(261,274,d,d+15,69,72,ItxFrame);
+                    ItxPanel(265,268,d+2,d+13,72,72.7,ItxDark);
+                }
+                ItxPanel(206,221,134,154,50,68,ItxSocket);
+                ItxPanel(207,227,170,182,50,69,ItxSocket);
+                ItxPanel(225,243,135,143,50,70,ItxPaint);
+                ItxPanel(229,243,160,182,50,68,ItxPaint);
+                ItxPanel(230,242,167,169,68,69,ItxRail);
+            }
+
+            void ItxPower()
+            {
+                // Compact silver PSU, slotted cover and folded sheet-metal joint.
+                ItxPanel(16,164,225,288,6,54,0x929DA6);
+                ItxPanel(17,165,225,288,54,55,0xB4C0C7);
+                ItxPanel(17,165,224,225,15,54,0xBAC3C2);
+                ItxPanel(17,165,223.7,225,14,15,0x545F69);
+                ItxPanel(19,96,226,286,55,55.35,0xE2E9EC);
+                ItxPanel(151,161,228,247,55,55.35,ItxInk);
+                for(int i=0;i<11;i++)
+                    ItxPanel(153,159,230+i*1.35,230.45+i*1.35,55.35,55.56,ItxSocket);
+                for(int i=0;i<3;i++)
+                    for(int j=0;j<15;j++)
+                    {
+                        double x=100+i*17,d=228+j*3.7;
+                        ItxPanel(x,x+13,d,d+1.55,55,55.3,0x4A5964);
+                        ItxPanel(x,x+13,d+1.5,d+2,55,55.5,0xD6DDDE);
+                    }
+                ItxPanel(136,144,223.5,224.1,18,31,ItxGold);
+                ItxPanel(118,138,226,228,6,10,ItxDark);
+                ItxScrew(159,283,55,true);
+                ItxScrew(22,230,55.4,true);
+                ItxPanel(10,12,241,281,19,44,ItxDark);
+                ItxPanel(9.5,10,246,276,24,39,ItxSocket);
+                foreach(int d in new[]{250,261,272}) ItxPanel(8,10,d,d+1.5,27,35,ItxMetal);
+            }
+
+            // Catmull-Rom centreline and parallel-transported cross-sections
+            // keep ribbon cables flat, without seams at bends.
+            void ItxWire(int paint,float radius,float thickness,params Vector3[] via)
+            {
+                const int perSegment=4, sides=8;
+                int count=(via.Length-1)*perSegment;
+                var points=new Vector3[count+1];
+                points[count]=via[via.Length-1];
+                for(int i=0;i<count;i++)
+                {
+                    int j=i/perSegment;
+                    float t=(i%perSegment)/(float)perSegment;
+                    Vector3 a=via[Math.Max(0,j-1)], b=via[j],c=via[j+1],e=via[Math.Min(j+2,via.Length-1)];
+                    points[i]=.5f*(2*b+(c-a)*t+(2*a-5*b+4*c-e)*t*t+(-a+3*b-3*c+e)*t*t*t);
+                }
+                Begin(0,0,0,paint);
+                Vector3 u=Vector3.forward;
+                for(int i=0;i<=count;i++)
+                {
+                    Vector3 t=(points[Math.Min(count,i+1)]-points[Math.Max(0,i-1)]).normalized;
+                    if(Mathf.Abs(Vector3.Dot(u,t))>.99f) u=Vector3.right;
+                    Vector3 v=Vector3.Cross(t,u).normalized;
+                    u=Vector3.Cross(v,t).normalized;
+                    int start=vertices.Count;
+                    for(int k=0;k<sides;k++)
+                    {
+                        float a=k*2*Mathf.PI/sides;
+                        Vector3 x=u*Mathf.Cos(a), y=v*Mathf.Sin(a);
+                        Vertex(points[i]+.001f*(x*radius+y*thickness),(x*thickness+y*radius).normalized);
+                    }
+                    if(i==0) continue;
+                    for(int k=0;k<sides;k++)
+                    {
+                        int a=start+k, b=start+(k+1)%sides;
+                        Triangle(a-sides,b-sides,a);
+                        Triangle(a,b-sides,b);
+                    }
+                }
+            }
+
+            void ItxHarness()
+            {
+                // DC rail harness, run under the bridge and through the openings.
+                Vector3 P(double x,double d,double y)=>ItxPoint(x,d,y);
+                int[] insulation={0xE79736,0xF9D060,0x9B392E,0xEDCA69,0x9D3A39,0x242B35,0xE4DFC7};
+                int[] leads={0x2C3540,0xCC7337,0xDBCBB4};
+                for(int i=0;i<7;i++)
+                {
+                    double x=129+i*6.6;
+                    ItxWire(insulation[i],1.45f,1.45f,
+                        P(x,23,24),P(x+1.5,23,30),P(156+i*3.1,28,34+i*.52),
+                        P(177,31+i*1.35,34+i*.45),P(196,33+i*1.35,32+i*.45));
+                    ItxWire(insulation[(i+2)%7],1.44f,1.44f,
+                        P(x,28,24),P(x+1.8,28,30),P(158+i*3,32,31+i*.6),
+                        P(177,34+i*1.35,30+i*.48),P(196,34+i*1.35,29+i*.48));
+                    ItxWire(insulation[(i+1)%7],1.4f,1.4f,
+                        P(163,244,27+i*3),P(171,239,29+i*2.8),P(181,235+i*2,35+i*1.4),
+                        P(186,239+i*2,40+i*1.6),P(197,235+i*2,42+i*1.6));
+                }
+                ItxWire(0x282E37,8.2f,6.6f,P(173,35,34),P(178,36,34),P(181,36,34));
+                ItxWire(ItxDark,8.8f,7.8f,P(180,240,41),P(183,242,42),P(185,243,43));
+                ItxWire(ItxSocket,8.6f,7.4f,P(186,37,33),P(212,40,31),P(230,107,21),
+                        P(222,208,19),P(215,237,36),P(192,241,47));
+                for (int i=0;i<4;i++)
+                {
+                    int tint=insulation[(2*i+1)%7];
+                    ItxWire(tint,1.38f,1.38f,
+                        P(208+i*3,149,58),P(208+i*3,157,60+i*.6),
+                        P(211+i*3,165,61+i*.52),P(211+i*3,173,60));
+                    ItxWire(tint,1.29f,1.29f,
+                        P(217+i*2,156,56),P(226+i*2,153,58+i),P(234+i*2,147,58+i),P(235+i*2,141,56));
+                }
+                // Signal cables, SATA and fan lead.
+                for (int i=0;i<2;i++)
+                {
+                    double d=131+i*18;
+                    ItxWire(ItxDark,4.7f,1.8f,P(174,d,24),P(175,d,32),P(182,d+7,36),
+                        P(189,d+11,34),P(212,d+16,31));
+                }
+                for(int i=0;i<3;i++)
+                    ItxWire(leads[i],.67f,.67f,P(129,43+i*1.4,28),P(143,41+i*1.4,33),
+                        P(150,47+i*1.4,31),P(154,53+i*1.5,19));
+                // Front-panel leads and three black cable ties.
+                for(int i=0;i<6;i++)
+                    ItxWire(i%2==0?0x2A313C:0x11161E,1.3f,1.3f,
+                        P(127+i*6,183,17),P(133+i*6,187,24),P(157+i*2.7,189,25+i),
+                        P(176,189+i*2,27),P(194,197+i*2,26));
+                ItxWire(ItxDark,6,6,P(147,188,24),P(150,188,24),P(152,188,24));
+                ItxWire(ItxFrame,7,5.6f,P(166,191.5,27),P(170,192,27),P(173,192.5,27));
+                ItxWire(ItxDark,7,5,P(179,195,27),P(182,196,27),P(184,197,27));
+
+                // Wide, striped grey ribbon to the auxiliary rear bracket.
+                for (int i=0;i<11;i++)
+                {
+                    double d=130+i*1.4;
+                    int stripe=i==0?0x9E4855:(i%2==0?0xACBFCB:0x8B9FAF);
+                    ItxWire(stripe,.88f,.72f,P(61,d,20),P(56,d,30),P(46,d,33),P(40+i*1.3,154,30),
+                        P(39+i*1.3,183,26),P(37+i*1.3,211,21),P(28,212-i*1.2,17),P(14,206-i*1.15,16));
+                }
+                ItxPanel(37,54,190,192.8,22,27,ItxDark);
+                ItxPanel(15,26,191,217,9,23,ItxSocket);
+            }
+
+            public void ItxOpenComputer()
+            {
+                ItxBoard();
+                // PCB origin (17,17) in a 310 x 300 mm case. Base stands on
+                // four 6 mm bosses, the rear sockets emerge on the left.
+                var offset=new Vector3(-.058f,.010f,.048f);
+                for (int i=0;i<vertices.Count;i++) vertices[i]+=offset;
+                ItxCase();
+                ItxPower();
+                ItxBay();
+                ItxHarness();
+            }
+
+            void ItxBoard()
             {
                 ItxBoardSurface();
                 ItxComponents();

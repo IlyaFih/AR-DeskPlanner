@@ -70,15 +70,26 @@ namespace DeskPlanner
             if (model == pcModel) return true;
             pcModel = model;
             pcVesa = 0;
-            if (pcOnFloor)
+            bool fromFloor = pcOnFloor;
+            pcOnFloor = false;
+            // Keep a valid manual placement (including its rotation). The
+            // open Mini-ITX case is wider than the tower and can otherwise
+            // overhang the desk or block the mouse at the tower's position.
+            if (fromFloor || (Check(PC).mask & (1 << PC)) != 0)
             {
-                // A desktop board cannot inherit the tower's floor position.
-                // Prefer the right side, looking for free space if occupied.
-                pcOnFloor = false;
-                int w = Mm(PC,0), d = Mm(PC,1), h = Mm(PC,2);
-                items[PC] = new ItemPose((Mm(Desk,0)-w)*.0005f-.03f,0);
+                bool sideways = Mm(PC,1) > Mm(Desk,1);
+                int w = Mm(PC,sideways ? 1 : 0), d = Mm(PC,sideways ? 0 : 1);
+                float side = items[PC].x < 0 ? -1f : 1f;
+                float x = side*((Mm(Desk,0)-w)*.0005f-.03f);
+                float z = model == 2 ? (Mm(Desk,1)-d)*.0005f-.03f : 0;
+                items[PC] = new ItemPose(x,z,sideways ? 90 : 0);
                 if ((Check(PC).mask & (1 << PC)) != 0)
-                    items[PC] = FreeSpot(w,d,h,true);
+                {
+                    // FreeSpot searches axis-aligned footprints. Width and
+                    // depth above are already swapped for a deep tower.
+                    items[PC] = FreeSpot(w,d,Mm(PC,2),true);
+                    if (sideways) items[PC].angle = 90;
+                }
             }
             return true;
         }
@@ -211,10 +222,10 @@ namespace DeskPlanner
                     return 105 + (w * 9 + 8) / 16; // overall height, including the stand
                 case PC:
                     // The Pi 5 envelope is rounded outwards from the vendor
-                    // STL (repka-pi.ru/docs/136). The Mini-ITX estimate includes
-                    // port overhang and cooling beyond its 170 x 170 mm PCB.
+                    // STL (repka-pi.ru/docs/136). Mini-ITX uses the full open
+                    // case estimated from the photo at repka-pi.ru/mini_itx.
                     if (pcModel == 1) return axis == 0 ? 89 : axis == 1 ? 58 : 21;
-                    if (pcModel == 2) return axis == 0 ? 180 : axis == 1 ? 170 : 30;
+                    if (pcModel == 2) return axis == 0 ? 310 : axis == 1 ? 300 : 80;
                     return axis == 0 ? Value(pcWidthMm,220) : axis == 1 ? Value(pcDepthMm,440) : Value(pcHeightMm,450);
                 case Keyboard:
                     return axis == 0 ? Value(keyboardWidthMm,440) : axis == 1 ? Value(keyboardDepthMm,150) : 32;

@@ -457,7 +457,8 @@ namespace DeskPlanner
                 bool rear=View==4;
                 var centre=rear?Items[0].TransformPoint(0,Data.MountedY-.035f,0):pc.TransformPoint(hit.center);
                 var rotation=Table.rotation*Quaternion.Euler(0,back?Data.items[0].angle:0,0)
-                    *Quaternion.Euler(rear?16:back?12:52,rear?154:back?166:Data.pcModel==1?-27:26,0);
+                    *Quaternion.Euler(rear?16:back?12:Data.pcModel==1?52:66,
+                                      rear?154:back?166:Data.pcModel==1?-27:18,0);
                 float diagonal=Mathf.Sqrt(hit.size.x*hit.size.x+hit.size.z*hit.size.z);
                 float distance=rear?1.12f:diagonal*2.35f;
                 camera.transform.SetPositionAndRotation(centre-rotation*Vector3.forward*distance,rotation);

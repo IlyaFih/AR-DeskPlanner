@@ -432,7 +432,7 @@ namespace DeskPlanner
             Set((RectTransform)gaps.transform,152,monitor?56:0,142,46);
             Set(editingHint.rectTransform,pc && data.pcModel==1?152:0,56,pc?142:id>4?146:294,46);
             editingHint.text=id>4?"Высота "+Number(data.Mm(id,2)*.1f)+" см":
-                pc?(data.pcVesa!=0?"VESA "+data.pcVesa:data.pcOnFloor?"На полу":"На столе"):
+                pc?(data.pcVesa!=0?"VESA "+data.pcVesa:data.pcOnFloor?"На полу":data.pcModel==2?"Открытый корпус":"На столе"):
                 id==2?"Перетащите клавиатуру или выберите шаг и направление.":
                 id==3?"Зона движения мыши 20 × 20 см. Оставьте её свободной.":"";
             angle.text=Mathf.RoundToInt(Mathf.DeltaAngle(0,desk?data.yaw:data.Pose(pc && data.pcVesa!=0?0:id).angle))+"°";

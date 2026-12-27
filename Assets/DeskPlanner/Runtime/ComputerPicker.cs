@@ -77,12 +77,12 @@ namespace DeskPlanner
                 size.text=(id==2?"≈ ":"")+plan.Mm(1,0)+" × "+plan.Mm(1,1)+" × "+plan.Mm(1,2)+" мм";
                 note.text=id==0?"Настройте размеры корпуса и выберите место на столе или на полу.":
                     id==1?"RK3588  ·  GPIO 40 контактов  ·  HDMI\nНа столе или за монитором на VESA 75 / 100.":
-                    "RK3588  ·  2 разъёма M.2  ·  PCIe ×4\nПлата 170 × 170 мм. Габариты с охлаждением оценочные.";
+                    "Открытый корпус с блоком питания  ·  RK3588\nПлата 170 × 170 мм. Размеры корпуса примерные.";
                 Furniture.Clear(specimen);
                 specimen.localScale=id==0?new Vector3(plan.Mm(1,0)/220f,plan.Mm(1,2)/450f,plan.Mm(1,1)/440f):Vector3.one;
                 Furniture.BuildPC(specimen,id);
-                previewPitch=id==0?21:id==1?54:58;
-                previewYaw=id==0?-31:id==1?-24:28;
+                previewPitch=id==0?21:id==1?54:69;
+                previewYaw=id==0?-31:id==1?-24:18;
                 DrawPreview();
             }
         }
